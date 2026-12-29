@@ -1,0 +1,111 @@
+# old
+extends Node3D
+
+
+
+var camera: Camera3D
+var yaw: = 0.0
+var pitch: = 0.0
+var fov: = 62.0
+
+var turn_rate: = Vector2.ZERO
+
+
+var _rise: = Vector2.ZERO
+var _rise_goal: = Vector2.ZERO
+var _drift: = Vector2.ZERO
+var _drift_goal: = Vector2.ZERO
+
+var _punch: = Vector3.ZERO
+var _punch_velocity: = Vector3.ZERO
+var _since_shot: = 10.0
+var _fov_pulse: = 0.0
+var _shot_interval: = 0.08
+var _last_aim: = Vector2.ZERO
+
+
+func _ready() -> void:
+	camera = Camera3D.new()
+	camera.near = 0.025
+	camera.far = 900.0
+	camera.fov = fov
+	add_child(camera)
+
+
+
+
+func add_look(delta_yaw: float, delta_pitch: float) -> void:
+	if delta_pitch < 0.0 and _rise_goal.x > 0.0:
+		var eaten: = minf(- delta_pitch, _rise_goal.x)
+		_rise_goal.x -= eaten
+		_rise.x -= eaten
+		delta_pitch += eaten
+	if delta_yaw != 0.0 and signf(delta_yaw) != signf(_rise_goal.y):
+		var eaten: = minf(absf(delta_yaw), absf(_rise_goal.y)) * signf(delta_yaw)
+		_rise_goal.y += eaten
+		_rise.y += eaten
+		delta_yaw -= eaten
+	yaw = wrapf(yaw + delta_yaw, - PI, PI)
+	pitch = clampf(pitch + delta_pitch, -1.45, 1.45)
+
+
+
+func add_recoil(climb: float, side: float, recover_fraction: float, punch: Vector3, interval: float) -> void:
+	_since_shot = 0.0
+	_shot_interval = interval
+	_rise_goal += Vector2(climb, side) * recover_fraction
+	_drift_goal += Vector2(climb, side) * (1.0 - recover_fraction)
+	_punch_velocity += punch
+	_fov_pulse = minf(_fov_pulse + absf(punch.x) * 1.7, 1.4)
+
+
+func clear_recoil() -> void:
+	_rise = Vector2.ZERO
+	_rise_goal = Vector2.ZERO
+	_drift = Vector2.ZERO
+	_drift_goal = Vector2.ZERO
+	_punch = Vector3.ZERO
+	_punch_velocity = Vector3.ZERO
+
+
+func update(delta: float, body: PlayerBody, bob_scale: float, target_fov: float) -> void:
+	_since_shot += delta
+	var kick: = 1.0 - exp(-28.0 * delta)
+	_rise = _rise.lerp(_rise_goal, kick)
+	_drift = _drift.lerp(_drift_goal, kick)
+	if _since_shot > _shot_interval + 0.07:
+
+		_rise_goal = _rise_goal.lerp(Vector2.ZERO, 1.0 - exp(-6.5 * delta))
+		if _drift.distance_to(_drift_goal) < 0.0004:
+			pitch = clampf(pitch + _drift.x, -1.45, 1.45)
+			yaw = wrapf(yaw + _drift.y, - PI, PI)
+			_drift = Vector2.ZERO
+			_drift_goal = Vector2.ZERO
+	var h: = minf(delta, 1.0 / 30.0)
+	for i in 3:
+		var sub: = h / 3.0
+		_punch_velocity += (- _punch * 900.0 - _punch_velocity * 34.0) * sub
+		_punch += _punch_velocity * sub
+
+	var view: = aim_angles()
+	turn_rate = Vector2(wrapf(view.y - _last_aim.y, - PI, PI), view.x - _last_aim.x) / maxf(delta, 0.001)
+	_last_aim = view
+
+	var lean: = body.lean_amount
+	var cycle: = body.bob_phase * TAU
+	var bob: = Vector3(sin(cycle) * 0.016, - absf(cos(cycle)) * 0.028 + 0.012, 0.0) * body.bob_weight * bob_scale
+	var breathing: = sin(body.breath_phase) * 0.0025 * (1.0 + body.exertion * 2.0)
+	var side: float = PlayerBody.LEAN_OFFSET[body.stance] * lean * body.max_lean_offset
+	position = Basis(Vector3.UP, yaw) * Vector3(side + bob.x, 0.0, 0.0) + Vector3(0.0, body.eye_height + bob.y + breathing + body.land_dip - 0.05 * absf(lean), 0.0)
+
+	rotation = Vector3(0.0, yaw, 0.0)
+	camera.rotation = Vector3(view.x + _punch.x, view.y - yaw + _punch.y,
+			- PlayerBody.LEAN_ROLL * lean * lerpf(0.55, 1.0, body.max_lean_offset) + _punch.z + sin(cycle) * 0.004 * body.bob_weight * bob_scale)
+	fov = lerpf(fov, target_fov, 1.0 - exp(-22.0 * delta))
+	_fov_pulse *= exp(-17.0 * delta)
+	camera.fov = fov - _fov_pulse
+
+
+
+func aim_angles() -> Vector2:
+	return Vector2(clampf(pitch + _rise.x + _drift.x, -1.5, 1.5), yaw + _rise.y + _drift.y)

@@ -1,0 +1,118 @@
+class_name WeaponData
+
+
+const WEAPONS: Array = [
+	{
+		"name": "HK416", "kind": "14.5 in quad rail", "caliber": "5.56x45", "sound": "hk416",
+		"rpm": 850, "velocity": 880.0, "bc": 0.151, "moa": 1.7, "damage": 43.0,
+		"climb": 0.42, "side": 0.19, "drift": 0.062, "kick": 0.017, "flip": 1.3,
+		"ergonomics": 58, "weight": 3.5, "reload": 2.35, "reload_empty": 3.05,
+		"handguard_end": -0.362, "barrel_end": -0.47, "furniture": "33342f", "quad_rail": true,
+	},
+	{
+		"name": "VK-4 Kestrel", "kind": "14.5 in carbine", "caliber": "5.6 mm", "sound": "kestrel",
+		"rpm": 780, "velocity": 880.0, "bc": 0.15, "moa": 1.8, "damage": 42.0,
+		"climb": 0.4, "side": 0.17, "drift": 0.055, "kick": 0.016, "flip": 1.2,
+		"ergonomics": 62, "weight": 3.0, "reload": 2.35, "reload_empty": 3.05,
+		"handguard_end": -0.352, "barrel_end": -0.475, "furniture": "33342f",
+	},
+	{
+		"name": "VK-10 Shrike", "kind": "10.3 in short carbine", "caliber": "5.6 mm", "sound": "shrike",
+		"rpm": 860, "velocity": 790.0, "bc": 0.15, "moa": 2.6, "damage": 40.0,
+		"climb": 0.47, "side": 0.23, "drift": -0.05, "kick": 0.018, "flip": 1.45,
+		"ergonomics": 74, "weight": 2.6, "reload": 2.25, "reload_empty": 2.9,
+		"handguard_end": -0.292, "barrel_end": -0.372, "furniture": "8c7656",
+	},
+	{
+		"name": "VK-8 Osprey", "kind": "heavy-calibre carbine", "caliber": "7.6 mm short", "sound": "osprey",
+		"rpm": 700, "velocity": 680.0, "bc": 0.138, "moa": 2.4, "damage": 55.0,
+		"climb": 0.56, "side": 0.25, "drift": 0.075, "kick": 0.022, "flip": 1.65,
+		"ergonomics": 60, "weight": 3.1, "reload": 2.4, "reload_empty": 3.1,
+		"handguard_end": -0.322, "barrel_end": -0.418, "furniture": "4b4f36",
+	},
+	]
+
+const OPTICS: Array = ["Iron sights", "Red dot", "Holographic", "4x prism", "1-6x variable", "Open red dot"]
+const MUZZLES: Array = ["Flash hider", "Compensator", "Suppressor"]
+const GRIPS: Array = ["No foregrip", "Vertical grip", "Angled grip"]
+const STOCKS: Array = ["Standard stock", "Heavy stock", "Light stock"]
+const MAGAZINES: Array = ["30-round", "40-round", "60-round drum"]
+const LASERS: Array = ["No laser", "Laser module"]
+const CAPACITY: Array = [30, 40, 60]
+
+const SLOTS: Array = ["weapon", "optic", "muzzle", "grip", "stock", "magazine", "laser"]
+const SLOT_TITLES: Dictionary = { "weapon": "Rifle", "optic": "Sight", "muzzle": "Muzzle", "grip": "Foregrip",
+		"stock": "Stock", "magazine": "Magazine", "laser": "Laser" }
+
+const IRONS: = 0
+const RED_DOT: = 1
+const HOLO: = 2
+const PRISM: = 3
+const VARIABLE: = 4
+const REFLEX: = 5
+const SUPPRESSOR: = 2
+
+
+static func options(slot: String) -> Array:
+	match slot:
+		"optic":
+			return OPTICS
+		"muzzle":
+			return MUZZLES
+		"grip":
+			return GRIPS
+		"stock":
+			return STOCKS
+		"magazine":
+			return MAGAZINES
+		"laser":
+			return LASERS
+		_:
+			return WEAPONS.map(func(w): return w["name"])
+
+
+static func count(slot: String) -> int:
+	return options(slot).size()
+
+
+static func label(slot: String, index: int) -> String:
+	return options(slot)[index]
+
+
+static func clean(loadout: Dictionary) -> Dictionary:
+	var out: = { }
+	for slot in SLOTS:
+		out[slot] = clampi(int(loadout.get(slot, 0)), 0, count(slot) - 1)
+	return out
+
+
+
+static func stats(loadout: Dictionary) -> Dictionary:
+	var l: = clean(loadout)
+	var s: Dictionary = WEAPONS[l["weapon"]].duplicate()
+	var muzzle: int = l["muzzle"]
+	var grip: int = l["grip"]
+	var stock: int = l["stock"]
+	var optic: int = l["optic"]
+	var mag: int = l["magazine"]
+	var laser: int = l["laser"]
+	s["climb"] *= [1.0, 0.87, 0.84][muzzle] * [1.0, 0.93, 0.96][grip] * [1.0, 0.91, 1.07][stock] * [1.0, 0.98, 0.95][mag]
+	s["side"] *= [1.0, 0.9, 0.88][muzzle] * [1.0, 0.84, 0.95][grip]
+	s["drift"] *= [1.0, 0.6, 0.8][muzzle]
+	s["kick"] *= [1.0, 0.95, 0.85][muzzle] * [1.0, 0.82, 1.15][stock]
+	s["flip"] *= [1.0, 0.8, 0.82][muzzle] * [1.0, 0.9, 1.08][stock]
+	var ergo: int = s["ergonomics"] + [0, -1, -2, -6, -9, -1][optic] + [0, -2, -11][muzzle] + [0, 3, 10][grip] + [0, -6, 9][stock] + [0, -3, -13][mag] - laser
+
+	s["ergonomics"] = clampi(ergo, 10, 95)
+	s["weight"] += [0.0, 0.1, 0.35, 0.45, 0.65, 0.12][optic] + [0.0, 0.05, 0.5][muzzle] + [0.0, 0.12, 0.08][grip] + [0.0, 0.3, -0.15][stock] + [0.0, 0.14, 0.75][mag] + 0.12 * laser
+
+	s["ads_time"] = 0.4 - s["ergonomics"] * 0.0026
+	s["suppressed"] = muzzle == SUPPRESSOR
+	if muzzle == SUPPRESSOR:
+		s["velocity"] *= 1.012
+	s["optic"] = optic
+	s["mag"] = CAPACITY[mag]
+	s["reload"] *= [1.0, 1.05, 1.22][mag]
+	s["reload_empty"] *= [1.0, 1.04, 1.18][mag]
+	s["laser"] = laser == 1
+	return s
