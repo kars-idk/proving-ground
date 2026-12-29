@@ -333,8 +333,9 @@ func _process(delta: float) -> void:
 	perf.update(delta)
 	_breathing_sounds(delta)
 	_heat = move_toward(_heat, 0.0, delta * 0.3)
-	_haze.set_shader_parameter("heat", _heat)
-	_haze_rect.visible = _heat > 0.02
+	var haze: = _heat * (1.0 - ads.eased())
+	_haze.set_shader_parameter("heat", haze)
+	_haze_rect.visible = haze > 0.02
 	_update_hud(delta, trigger)
 	if _warm_frames > 0:
 		_warm_frames -= 1
@@ -449,6 +450,7 @@ func _on_shot(shot_number: int, tracer: bool) -> void:
 	anim.fire_kick(stats, strength * Settings.num("weapon_kick") * lerpf(1.0, 0.85, 1.0 - stance), ads.eased(), weapon.shot_interval())
 
 	var suppressed: bool = stats["suppressed"]
+	effects.through_tube = scope.is_magnified() and ads.eased() > 0.3
 	effects.muzzle_flash(suppressed, ads.eased() * 2.0)
 	if _online:
 		_shoot_players()
@@ -745,14 +747,26 @@ func _build_net() -> void:
 	layer.layer = 10
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
+	# top right corner, level with the title, in the same style as the menu
 	var column := VBoxContainer.new()
-	column.position = Vector2(20, 120)
+	column.theme = menu.theme
+	column.anchor_left = 1.0
+	column.anchor_right = 1.0
+	column.offset_left = -480.0
+	column.offset_right = -120.0
+	column.offset_top = 36.0
 	layer.add_child(column)
+	var box := PanelContainer.new()
+	box.visible = false
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.06, 0.065, 0.07)
+	back.set_content_margin_all(12)
+	box.add_theme_stylebox_override("panel", back)
 	var panel := VBoxContainer.new()
-	panel.visible = false
 	var open := _button(column, "MULTIPLAYER")
-	open.pressed.connect(func(): panel.visible = not panel.visible)
-	column.add_child(panel)
+	open.pressed.connect(func(): box.visible = not box.visible)
+	column.add_child(box)
+	box.add_child(panel)
 	var ip := LineEdit.new()
 	ip.placeholder_text = "Host IP"
 	ip.custom_minimum_size = Vector2(360, 70)

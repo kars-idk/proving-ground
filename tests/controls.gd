@@ -71,6 +71,11 @@ func _go():
 	G.put("lean_toggle", true)
 	# free look
 	await fresh()
+	# how far breathing alone moves the view over the same time, with no free look
+	var idle0 = -m.anim.sight_basis().z
+	await frames(97)
+	print("INFO drift with no free look ", rad_to_deg((-m.view.camera.global_transform.basis.z).angle_to(idle0)))
+	await fresh()
 	var aim0 = -m.anim.sight_basis().z
 	var gun0 = m.anim.rig.global_position
 	down(1, "look"); await frames(2)
@@ -83,7 +88,8 @@ func _go():
 	await shot("/root/run/free.png")
 	up(1); await frames(60)
 	print("INFO free ", m.view.free, " head vs aim ", rad_to_deg((-m.view.camera.global_transform.basis.z).angle_to(-m.anim.sight_basis().z)), " vs start ", rad_to_deg((-m.view.camera.global_transform.basis.z).angle_to(aim0)))
-	ok(rad_to_deg((-m.view.camera.global_transform.basis.z).angle_to(aim0)) < 0.5, "head snaps back on release")
+	# breathing alone drifts about 0.5 degrees, so check the free look offset itself
+	ok(m.view.free.length() < 0.001 and rad_to_deg((-m.view.camera.global_transform.basis.z).angle_to(aim0)) < 1.0, "head snaps back on release")
 	# near wall: the range's concrete block at (2.35, -0.75)
 	await fresh()
 	m.body.position = Vector3(2.35, 0.05, -0.25); m.body.velocity = Vector3.ZERO

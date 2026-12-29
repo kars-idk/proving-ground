@@ -18,6 +18,8 @@ const IMPACTS: Dictionary = {
 
 var audio: AudioController
 var heat: = 0.0
+# true while looking through a magnified optic: the flash must not light the tube
+var through_tube: = false
 
 var _lib: MaterialLibrary
 var _cards: Node3D
@@ -98,6 +100,8 @@ func muzzle_flash(suppressed: bool, aiming: = 0.0) -> void:
 	for material in _card_materials:
 		material.set_shader_parameter("seed", _rng.randf())
 	_light.light_energy = 0.15 if suppressed else 0.9
+	# layer 2 is the rifle itself
+	_light.light_cull_mask = 0xFFFFD if through_tube else 0xFFFFF
 	_light.visible = true
 
 
