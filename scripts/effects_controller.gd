@@ -161,7 +161,8 @@ func set_laser(on: bool, from: Vector3, direction: Vector3, camera_position: Vec
 	_beam.visible = false
 	if not on:
 		return
-	var query: = PhysicsRayQueryParameters3D.create(from, from + direction * 300.0, 9)
+	var query: = PhysicsRayQueryParameters3D.create(from, from + direction * 300.0, 9 | Soldier.HIT_LAYER)
+	query.collide_with_areas = true
 	var hit: = get_world_3d().direct_space_state.intersect_ray(query)
 	var reach: = 60.0
 	if not hit.is_empty():

@@ -1,0 +1,11 @@
+config_version=5
+
+[application]
+
+config/name="Proving Ground server"
+run/main_scene="res://server.tscn"
+config/features=PackedStringArray("4.7")
+
+[debug]
+
+gdscript/warnings/enable=false

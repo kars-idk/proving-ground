@@ -3,6 +3,7 @@ extends Node3D
 
 
 signal target_hit(result: Dictionary, distance: float)
+signal soldier_hit(soldier: Soldier, zone: String, point: Vector3, direction: Vector3, damage: float)
 
 const RICOCHET_SURFACES: Array = ["concrete", "metal", "steel"]
 const GRAZING: = 0.24
@@ -20,7 +21,8 @@ func trace(bullet: ProjectileController.Bullet, from: Vector3, to: Vector3) -> b
 	var space: = get_world_3d().direct_space_state
 	var start: = from
 	for attempt in 4:
-		var query: = PhysicsRayQueryParameters3D.create(start, to, 1, bullet.exclude)
+		var query: = PhysicsRayQueryParameters3D.create(start, to, 1 | Soldier.HIT_LAYER, bullet.exclude)
+		query.collide_with_areas = true
 		var hit: = space.intersect_ray(query)
 		if hit.is_empty():
 			return false
@@ -32,6 +34,14 @@ func trace(bullet: ProjectileController.Bullet, from: Vector3, to: Vector3) -> b
 		var speed: = bullet.velocity.length()
 		if normal.dot(direction) > 0.0:
 			normal = - normal
+		if collider.has_meta("soldier"):
+			# a body stops the round
+			var energy: = lerpf(0.4, 1.0, clampf(speed / bullet.v0, 0.0, 1.0))
+			soldier_hit.emit(collider.get_meta("soldier"), collider.get_meta("zone"), point, direction, bullet.damage * energy)
+			bullet.position = point
+			if not bullet.path.is_empty():
+				bullet.path.append(point)
+			return true
 		var target: RangeTarget = collider.get_meta("target") if collider.has_meta("target") else null
 		var grazing: = absf(direction.dot(normal))
 		var skip: = surface in RICOCHET_SURFACES and grazing < GRAZING and bullet.bounces < 1 and _rng.randf() < 0.7

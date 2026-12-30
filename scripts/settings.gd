@@ -32,6 +32,7 @@ const DEFAULTS: = {
 	"gravity_scale": 1.0,
 	"show_paths": false,
 	"hit_markers": true,
+	"blood": true,
 	"quality": 1,
 	"fps_cap": 0,
 	"auto_scale": true,

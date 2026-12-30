@@ -15,7 +15,7 @@ const WORLD: Dictionary = {
 	"hit_steel": 26.0, "hit_metal": 12.0, "hit_wood": 7.0, "hit_concrete": 8.0, "hit_dirt": 6.0,
 	"shot_hk416": 40.0, "shot_kestrel": 40.0, "shot_shrike": 40.0, "shot_osprey": 45.0,
 	"shot_hk416_s": 9.0, "shot_kestrel_s": 9.0, "shot_shrike_s": 9.0, "shot_osprey_s": 10.0,
-	"hit_paper": 4.0, "hit_dummy": 7.0, "ricochet": 12.0, "casing": 1.4,
+	"hit_flesh": 6.0, "hit_paper": 4.0, "hit_dummy": 7.0, "ricochet": 12.0, "casing": 1.4,
 	}
 const VOICES: = 18
 

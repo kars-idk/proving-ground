@@ -45,6 +45,7 @@ const PAGES: Array = [
 		["show_fps", "Show frame rate", OFF_ON],
 		["show_ammo", "Ammo counter", OFF_ON],
 		["hit_markers", "Hit markers", OFF_ON],
+		["blood", "Blood on hits", OFF_ON],
 		["volume", "Volume", 0.0, 1.0, 0.1, "%"],
 	],
 	]

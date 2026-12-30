@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: proving-ground-server
+    runtime: docker
+    plan: free
+    region: frankfurt

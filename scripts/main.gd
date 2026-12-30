@@ -56,6 +56,7 @@ func _ready() -> void:
 	_grade()
 	_build_interface()
 	_connect_signals()
+	_build_combat()
 	_build_net()
 	_equip()
 	audio.set_volume(Settings.num("volume"))
@@ -266,6 +267,7 @@ func _connect_signals() -> void:
 	menu.resume_requested.connect(resume)
 	menu.edit_hud_requested.connect(edit_hud)
 	menu.reset_requested.connect(reset_range)
+	menu.reset_requested.connect(func(): _clear_range())
 
 
 
@@ -301,6 +303,9 @@ func _process(delta: float) -> void:
 	if not toggling or body.sprinting or weapon.action != Weapon.Action.READY:
 		_fire_latched = false
 	var trigger: = _fire_latched if toggling else (touch.is_held("fire") or touch.is_held("fire_left"))
+	if _dead:
+		trigger = false
+		_trigger_queued = false
 	view.free_held = touch.is_held("look")
 	_look(delta)
 	_move(delta, trigger)
@@ -381,8 +386,8 @@ func gyro_turn(rate: Vector3, gravity: Vector3, accelerometer: Vector3, delta: f
 
 func _move(delta: float, trigger: bool) -> void:
 	body.max_lean_offset = _lean_room()
-	var sprint: = touch.sprint and not trigger and not ads.wanted
-	body.simulate(delta, touch.move, sprint, ads.amount, view.yaw, stats["weight"])
+	var sprint: = touch.sprint and not trigger and not ads.wanted and not _dead
+	body.simulate(delta, Vector2.ZERO if _dead else touch.move, sprint, ads.amount, view.yaw, stats["weight"])
 	_obstruction = _wall_ahead()
 
 
@@ -724,25 +729,128 @@ class SteadyBody extends PlayerBody:
 		super.simulate(delta, move, sprint_requested and not _spent, aiming, yaw, weight)
 
 
-const PORT := 24567
 const SPAWNS := [Vector3(-15, 40.1, 0), Vector3(15, 40.1, -30), Vector3(15, 40.1, 0), Vector3(-15, 40.1, -30)]
+var net: Net
+var blood: BloodEffects
 var _online := false
-var _avatars := {}
+var _men := {}        # id -> {node, at, yaw, pitch, stance, lean}
 var _arena: Node3D
 var _net_label: Label
 var _hp := 100
+var _dead := false
 var _kills := 0
 var _send := 0.0
-var _scores := {}
-var _limit := 20
-var _minutes := 5
-var _one_shot := false
-var _ends_at := 0
-var _clock := 0.0
 var _score_label: Label
+var _hurt_flash: ColorRect
+var _hurt := 0.0
+var _dummies: Array = []  # practice soldiers on the range
+
+
+func _build_combat() -> void:
+	blood = BloodEffects.new()
+	add_child(blood)
+	hits.soldier_hit.connect(_on_soldier_hit)
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	_hurt_flash = ColorRect.new()
+	_hurt_flash.color = Color(0.5, 0.0, 0.0, 0.0)
+	_hurt_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hurt_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_hurt_flash)
+	_add_dummy(Vector3(-4.0, 0.0, -9.0), 0.0, 0)
+	_add_dummy(Vector3(5.0, 0.0, -18.0), 6.0, 0)
+	_add_dummy(Vector3(3.0, 0.0, -12.0), 0.0, 1)
+
+
+# Range soldiers to shoot at: they stand, crouch or walk a line, and get back up.
+func _add_dummy(at: Vector3, patrol: float, stance: int) -> void:
+	var man := Soldier.create(lib, 1, {"weapon": _dummies.size() % 4, "optic": 2})
+	add_child(man)
+	var d := {"node": man, "home": at, "patrol": patrol, "stance": stance, "hp": 100, "down": 0.0, "phase": 0.0}
+	man.set_meta("dummy", d)
+	man.drive(1.0 / 60.0, at, PI, 0.0, stance, 0.0)
+	_dummies.append(d)
+
+
+func _drive_dummies(delta: float) -> void:
+	for d in _dummies:
+		var man: Soldier = d["node"]
+		man.visible = not _online
+		if _online:
+			continue
+		if not man.alive:
+			d["down"] += delta
+			if d["down"] > 6.0:
+				d["hp"] = 100
+				man.revive()
+		var at: Vector3 = man.position
+		var yaw := PI
+		if man.alive:
+			at = d["home"]
+			if d["patrol"] > 0.0:
+				d["phase"] = fmod(d["phase"] + delta * 1.4 / (d["patrol"] * 4.0), 1.0)
+				var back: bool = d["phase"] > 0.5
+				var u: float = (1.0 - d["phase"]) * 2.0 if back else d["phase"] * 2.0
+				at.x += (u - 0.5) * 2.0 * d["patrol"]
+				yaw = PI / 2.0 if back else -PI / 2.0
+		man.drive(delta, at, yaw, 0.0, d["stance"], 0.0)
+
+
+func _clear_range() -> void:
+	blood.clear()
+	for d in _dummies:
+		d["hp"] = 100
+		d["node"].revive()
+
+
+func _on_soldier_hit(man: Soldier, zone: String, point: Vector3, direction: Vector3, damage: float) -> void:
+	var lethal := zone == "head"
+	blood.hit(point, direction, lethal)
+	if Settings.flag("blood"):
+		man.wound(point, direction)
+	man.flinch()
+	audio.impact("flesh", point)
+	if Settings.flag("hit_markers"):
+		audio.play("hit_marker", -6.0)
+	if man.has_meta("dummy"):
+		var d: Dictionary = man.get_meta("dummy")
+		var dealt: float = damage * float(Net.ZONE_DAMAGE[zone])
+		d["hp"] -= dealt
+		var died: bool = d["hp"] <= 0
+		if died:
+			man.die()
+			d["down"] = 0.0
+			blood.pool_under(man)
+		if Settings.flag("hit_markers"):
+			hud.hit_marker({"zone": zone.capitalize(), "damage": dealt, "killed": died},
+					view.camera.global_position.distance_to(point), true)
+		return
+	for id in _men:
+		if _men[id]["node"] == man:
+			net.s_hit.rpc_id(1, id, zone, point, direction, damage)
+			if Settings.flag("hit_markers"):
+				hud.hit_marker({"zone": zone.capitalize(), "damage": 0.0, "killed": false},
+						view.camera.global_position.distance_to(point), true)
 
 
 func _build_net() -> void:
+	net = Net.new()
+	net.name = "Net"
+	add_child(net)
+	net.joined.connect(_on_joined)
+	net.failed.connect(_on_net_failed)
+	net.closed.connect(_on_net_failed)
+	net.player_added.connect(_add_man)
+	net.player_removed.connect(_drop)
+	net.moved.connect(_on_moved)
+	net.shot_heard.connect(_on_shot_heard)
+	net.damaged.connect(_on_damaged)
+	net.killed.connect(_on_killed)
+	net.respawned.connect(_on_respawned)
+	net.board.connect(_on_board)
+	net.match_over.connect(_on_over)
+
 	var layer := CanvasLayer.new()
 	layer.layer = 10
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -752,33 +860,56 @@ func _build_net() -> void:
 	column.theme = menu.theme
 	column.anchor_left = 1.0
 	column.anchor_right = 1.0
-	column.offset_left = -480.0
+	column.offset_left = -600.0
 	column.offset_right = -120.0
 	column.offset_top = 36.0
+	column.alignment = BoxContainer.ALIGNMENT_BEGIN
 	layer.add_child(column)
+	var open := _button(column, "PLAY ONLINE")
 	var box := PanelContainer.new()
 	box.visible = false
 	var back := StyleBoxFlat.new()
 	back.bg_color = Color(0.06, 0.065, 0.07)
 	back.set_content_margin_all(12)
 	box.add_theme_stylebox_override("panel", back)
-	var panel := VBoxContainer.new()
-	var open := _button(column, "MULTIPLAYER")
-	open.pressed.connect(func(): box.visible = not box.visible)
 	column.add_child(box)
+	open.pressed.connect(func(): box.visible = not box.visible)
+	var panel := VBoxContainer.new()
+	panel.add_theme_constant_override("separation", 8)
 	box.add_child(panel)
-	var ip := LineEdit.new()
-	ip.placeholder_text = "Host IP"
-	ip.custom_minimum_size = Vector2(360, 70)
-	panel.add_child(ip)
+
+	var address := _field(panel, "Server address or friend's IP", _saved("address"))
+	var room := _field(panel, "Room code, same for both", _saved("room"))
 	var time_pick := _choice(panel, ["3 minutes", "5 minutes", "10 minutes"], 1)
 	var kill_pick := _choice(panel, ["First to 10", "First to 20", "First to 30"], 1)
 	var mode_pick := _choice(panel, ["Normal damage", "One shot kills"], 0)
-	_button(panel, "HOST").pressed.connect(func():
-		_minutes = [3, 5, 10][time_pick.selected]
-		_limit = [10, 20, 30][kill_pick.selected]
-		_one_shot = mode_pick.selected == 1
-		_host())
+	var rules := func() -> Dictionary:
+		return {"minutes": [3, 5, 10][time_pick.selected], "limit": [10, 20, 30][kill_pick.selected],
+				"one_shot": mode_pick.selected == 1}
+	_button(panel, "JOIN SERVER").pressed.connect(func():
+		_keep("address", address.text)
+		_keep("room", room.text)
+		_leave()
+		var problem := net.join(address.text, room.text, _my_info(), rules.call())
+		_net_label.text = problem if problem != "" else "Connecting... a sleeping server takes a minute")
+	_button(panel, "HOST ON THIS PHONE").pressed.connect(func():
+		_leave()
+		var problem := net.host(_my_info(), rules.call())
+		if problem != "":
+			_net_label.text = problem
+			return
+		var mine := PackedStringArray()
+		for a in IP.get_local_addresses():
+			if a.begins_with("192.") or a.begins_with("10.") or a.begins_with("172.") or a.begins_with("100."):
+				mine.append(a)
+		_net_label.text = "Your IP: " + ", ".join(mine)
+		hud.say("Hosting. IP: " + ", ".join(mine), 8.0))
+	_button(panel, "LEAVE").pressed.connect(_leave)
+	_net_label = Label.new()
+	_net_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_net_label.custom_minimum_size = Vector2(450, 0)
+	panel.add_child(_net_label)
+
 	var top_layer := CanvasLayer.new()
 	top_layer.layer = 5
 	add_child(top_layer)
@@ -787,22 +918,36 @@ func _build_net() -> void:
 	_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_score_label.add_theme_font_size_override("font_size", 28)
 	top_layer.add_child(_score_label)
-	_button(panel, "JOIN").pressed.connect(func(): _join(ip.text.strip_edges()))
-	_button(panel, "LEAVE").pressed.connect(_leave)
-	_net_label = Label.new()
-	panel.add_child(_net_label)
 	layer.visible = menu.visible
 	menu.visibility_changed.connect(func(): layer.visible = menu.visible)
-	multiplayer.connected_to_server.connect(_enter_arena)
-	multiplayer.connection_failed.connect(func(): _net_label.text = "Could not connect")
-	multiplayer.server_disconnected.connect(_leave)
-	multiplayer.peer_disconnected.connect(_drop)
+
+
+func _saved(key: String) -> String:
+	var file := ConfigFile.new()
+	file.load("user://online.cfg")
+	return str(file.get_value("online", key, ""))
+
+
+func _keep(key: String, value: String) -> void:
+	var file := ConfigFile.new()
+	file.load("user://online.cfg")
+	file.set_value("online", key, value)
+	file.save("user://online.cfg")
+
+
+func _field(parent: Node, hint: String, text: String) -> LineEdit:
+	var line := LineEdit.new()
+	line.placeholder_text = hint
+	line.text = text
+	line.custom_minimum_size = Vector2(450, 64)
+	parent.add_child(line)
+	return line
 
 
 func _button(parent: Node, text: String) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(360, 70)
+	b.custom_minimum_size = Vector2(450, 64)
 	parent.add_child(b)
 	return b
 
@@ -812,62 +957,32 @@ func _choice(parent: Node, items: Array, start: int) -> OptionButton:
 	for item in items:
 		pick.add_item(item)
 	pick.selected = start
-	pick.custom_minimum_size = Vector2(360, 60)
+	pick.custom_minimum_size = Vector2(450, 56)
 	parent.add_child(pick)
 	return pick
 
 
-func _host() -> void:
-	_leave()
-	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(PORT, 7) != OK:
-		_net_label.text = "Could not host"
-		return
-	multiplayer.multiplayer_peer = peer
-	var mine := PackedStringArray()
-	for a in IP.get_local_addresses():
-		if a.begins_with("192.") or a.begins_with("10.") or a.begins_with("172.") or a.begins_with("100."):
-			mine.append(a)
-	_net_label.text = "Your IP: " + ", ".join(mine)
-	_enter_arena()
-	hud.say("Hosting. IP: " + ", ".join(mine), 8.0)
+func _my_info() -> Dictionary:
+	return {"loadout": WeaponData.clean(Settings.loadout)}
 
 
-func _join(address: String) -> void:
-	_leave()
-	var peer := ENetMultiplayerPeer.new()
-	if peer.create_client(address, PORT) != OK:
-		_net_label.text = "Bad IP"
-		return
-	multiplayer.multiplayer_peer = peer
-	_net_label.text = "Connecting..."
-
-
-func _leave() -> void:
-	multiplayer.multiplayer_peer = null
-	for id in _avatars.keys():
-		_drop(id)
-	if _online:
-		_arena.queue_free()
-		body.position = Vector3(0, 0.1, 0)
-	_online = false
-	_score_label.text = ""
-
-
-func _drop(id: int) -> void:
-	if _avatars.has(id):
-		_avatars[id].queue_free()
-		_avatars.erase(id)
-
-
-func _enter_arena() -> void:
+func _on_joined(players: Dictionary, room: String) -> void:
 	_online = true
 	_hp = 100
+	_dead = false
 	_kills = 0
-	_scores = {}
-	_ends_at = Time.get_ticks_msec() + _minutes * 60000
 	_arena = Node3D.new()
 	add_child(_arena)
+	_build_arena()
+	blood.clear()
+	for id in players:
+		_add_man(id, players[id])
+	_respawn()
+	_net_label.text = "In room " + room if not net.serving else _net_label.text
+	resume()
+
+
+func _build_arena() -> void:
 	_block(Vector3(0, 39.75, -15), Vector3(36, 0.5, 36), Color(0.28, 0.28, 0.27))
 	for side in [-1.0, 1.0]:
 		_block(Vector3(18.0 * side, 41.75, -15), Vector3(0.5, 3.5, 36), Color(0.4, 0.38, 0.34))
@@ -876,8 +991,6 @@ func _enter_arena() -> void:
 		_block(Vector3(8.0 * side, 41.0, -22), Vector3(0.6, 2, 5), Color(0.3, 0.34, 0.25))
 		_block(Vector3(3.0 * side, 40.55, -15 - 6.0 * side), Vector3(1.4, 1.1, 1.4), Color(0.35, 0.25, 0.15))
 	_block(Vector3(0, 41.25, -15), Vector3(4, 2.5, 4), Color(0.25, 0.27, 0.3))
-	_respawn()
-	resume()
 
 
 func _block(at: Vector3, size: Vector3, color: Color) -> void:
@@ -891,149 +1004,163 @@ func _block(at: Vector3, size: Vector3, color: Color) -> void:
 	solid.add_child(shape)
 	var cube := BoxMesh.new()
 	cube.size = size
-	_mesh(solid, cube, color)
-	_arena.add_child(solid)
-
-
-func _mesh(parent: Node, mesh: Mesh, color: Color) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	node.mesh = mesh
+	node.mesh = cube
 	var skin := StandardMaterial3D.new()
 	skin.albedo_color = color
 	node.material_override = skin
-	parent.add_child(node)
-	return node
+	solid.add_child(node)
+	_arena.add_child(solid)
 
 
 func _respawn() -> void:
 	_hp = 100
+	_dead = false
 	body.position = SPAWNS[randi() % SPAWNS.size()]
+	body.set_stance(PlayerBody.Stance.STAND)
 	body.velocity = Vector3.ZERO
+	body.set_lean(0.0)
+	view.yaw = atan2(body.position.x, body.position.z + 15.0)
+	view.pitch = 0.0
+	weapon.refill()
+
+
+func _leave() -> void:
+	net.leave()
+	for id in _men.keys():
+		_drop(id)
+	if _online:
+		_arena.queue_free()
+		body.position = SPAWN
+		body.velocity = Vector3.ZERO
+		blood.clear()
+	_online = false
+	_dead = false
+	_score_label.text = ""
+
+
+func _on_net_failed(message: String) -> void:
+	_leave()
+	_net_label.text = message
+	hud.say(message, 4.0)
+
+
+func _add_man(id: int, info: Dictionary) -> void:
+	_drop(id)
+	var loadout: Dictionary = info.get("loadout", {})
+	# odd and even players wear different uniforms
+	var man := Soldier.create(lib, id % 2, loadout)
+	add_child(man)
+	man.visible = false  # until we know where they are
+	_men[id] = {"node": man, "at": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0, "stance": 0, "lean": 0.0, "seen": false}
+
+
+func _drop(id: int) -> void:
+	if _men.has(id):
+		_men[id]["node"].queue_free()
+		_men.erase(id)
+
+
+func _on_moved(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float) -> void:
+	if not _men.has(id):
+		return
+	var m: Dictionary = _men[id]
+	if not m["seen"]:
+		m["seen"] = true
+		m["node"].position = at
+		m["node"].visible = true
+	m["at"] = at
+	m["yaw"] = yaw
+	m["pitch"] = pitch
+	m["stance"] = stance
+	m["lean"] = lean
+
+
+func _on_shot_heard(id: int, at: Vector3, sound: String) -> void:
+	audio.play_at("shot_%s" % sound, at, -6.0, 1.0)
+	if _men.has(id):
+		_men[id]["node"].flash()
+
+
+func _on_damaged(target: int, attacker: int, zone: String, point: Vector3, direction: Vector3, hp: int) -> void:
+	var me := multiplayer.get_unique_id()
+	if target == me:
+		_hp = hp
+		_hurt = 1.0
+		audio.impact("flesh", view.camera.global_position)
+		hud.say("HP %d" % hp, 1.0)
+		return
+	if attacker != me and _men.has(target):  # our own hits were already shown
+		blood.hit(point, direction, zone == "head")
+		if Settings.flag("blood"):
+			_men[target]["node"].wound(point, direction)
+		_men[target]["node"].flinch()
+
+
+func _on_killed(victim: int, killer: int, zone: String) -> void:
+	var me := multiplayer.get_unique_id()
+	if victim == me:
+		_dead = true
+		_hurt = 1.6
+		_fire_latched = false
+		ads.wanted = false
+		body.set_stance(PlayerBody.Stance.PRONE)  # down on the ground until respawn
+		hud.say("You were killed" + (" by a headshot" if zone == "head" else ""), 3.0)
+		blood.pool(body.global_position + Vector3(0, 0.1, 0))
+		return
+	if _men.has(victim):
+		var man: Soldier = _men[victim]["node"]
+		man.die()
+		blood.pool_under(man)
+	if killer == me:
+		hud.say("Kill" + (" · headshot" if zone == "head" else ""), 1.8)
+		audio.play("kill", -6.0)
+
+
+func _on_respawned(id: int) -> void:
+	if id == multiplayer.get_unique_id():
+		_respawn()
+	elif _men.has(id):
+		_men[id]["node"].revive()
 
 
 func _net_tick(delta: float) -> void:
+	_drive_dummies(delta)
+	_hurt = move_toward(_hurt, 0.0, delta * (0.0 if _dead else 1.8))
+	_hurt_flash.color.a = clampf(_hurt, 0.0, 1.0) * 0.42
 	if not _online:
 		return
+	for id in _men:
+		var m: Dictionary = _men[id]
+		if not m["seen"]:
+			continue
+		var man: Soldier = m["node"]
+		var at: Vector3 = man.position.lerp(m["at"], minf(1.0, delta * 14.0))
+		man.drive(delta, at, m["yaw"], m["pitch"], m["stance"], m["lean"])
 	_send += delta
-	_clock += delta
-	if multiplayer.is_server() and _clock >= 1.0:
-		_clock = 0.0
-		if Time.get_ticks_msec() >= _ends_at:
-			_end_match()
-		_send_board()
-	if _send >= 0.05 and multiplayer.get_peers().size() > 0:
+	if _send >= 0.05 and not _dead:
 		_send = 0.0
-		_state.rpc(body.position, view.aim_angles().y, body.stance)
-
-
-@rpc("any_peer", "unreliable_ordered")
-func _state(at: Vector3, yaw: float, stance: int) -> void:
-	if not _online:
-		return
-	var id := multiplayer.get_remote_sender_id()
-	if not _avatars.has(id):
-		var man := Node3D.new()
-		var torso := CapsuleMesh.new()
-		torso.radius = 0.28
-		torso.height = 1.55
-		_mesh(man, torso, Color(0.22, 0.27, 0.18)).position.y = 0.78
-		var head := SphereMesh.new()
-		head.radius = 0.15
-		head.height = 0.3
-		_mesh(man, head, Color(0.75, 0.55, 0.42)).position.y = 1.67
-		var gun := BoxMesh.new()
-		gun.size = Vector3(0.08, 0.12, 0.75)
-		_mesh(man, gun, Color(0.05, 0.05, 0.05)).position = Vector3(0.18, 1.3, -0.45)
-		add_child(man)
-		man.position = at
-		_avatars[id] = man
-	var other: Node3D = _avatars[id]
-	other.position = other.position.lerp(at, 0.6)
-	other.rotation.y = yaw
-	other.scale.y = PlayerBody.HEIGHT[stance] / 1.8
+		net.s_state.rpc_id(1, body.position, view.aim_angles().y, view.aim_angles().x, body.stance, body.lean_amount)
 
 
 func _shoot_players() -> void:
-	_bang.rpc(view.camera.global_position)
-	var from: Vector3 = view.camera.global_position
-	var to: Vector3 = from - anim.sight_basis().z * 80.0
-	for id in _avatars:
-		var man: Node3D = _avatars[id]
-		var top: float = 1.8 * man.scale.y
-		var near := Geometry3D.get_closest_points_between_segments(from, to, man.position + Vector3(0, 0.2, 0), man.position + Vector3(0, top - 0.1, 0))
-		if near[0].distance_to(near[1]) > 0.3:
-			continue
-		var wall := PhysicsRayQueryParameters3D.create(from, near[0], 1)
-		if body.get_world_3d().direct_space_state.intersect_ray(wall).is_empty():
-			_hurt.rpc_id(id, 100 if _one_shot or near[1].y > man.position.y + top - 0.35 else 34)
-			hud.say("Hit", 0.4)
+	net.s_fire.rpc_id(1, view.camera.global_position, str(stats["sound"]))
 
 
-@rpc("any_peer", "unreliable")
-func _bang(at: Vector3) -> void:
-	if _online:
-		audio.play_at("shot_%s" % stats["sound"], at, -6.0, 1.0)
-
-
-@rpc("any_peer", "reliable")
-func _hurt(damage: int) -> void:
-	if not _online:
-		return
-	_hp -= damage
-	if _hp > 0:
-		hud.say("HP %d" % _hp, 1.0)
-		return
-	_report.rpc_id(1, multiplayer.get_remote_sender_id())
-	hud.say("You died", 1.5)
-	_respawn()
-
-
-@rpc("any_peer", "call_local", "reliable")
-func _report(killer: int) -> void:
-	if not multiplayer.is_server():
-		return
-	_scores[killer] = int(_scores.get(killer, 0)) + 1
-	_send_board()
-	if _scores[killer] >= _limit:
-		_end_match()
-
-
-func _send_board() -> void:
-	var left: int = maxi(0, int((_ends_at - Time.get_ticks_msec()) / 1000.0))
-	_board.rpc(_scores, left, _limit, _one_shot)
-
-
-@rpc("authority", "call_local", "reliable")
-func _board(scores: Dictionary, left: int, limit: int, one_shot: bool) -> void:
-	if not _online:
-		return
-	_one_shot = one_shot
-	var me: int = multiplayer.get_unique_id()
-	var mine: int = int(scores.get(me, 0))
-	if mine > _kills:
-		hud.say("Kill!", 1.5)
-	_kills = mine
-	var best: int = 0
+func _on_board(scores: Dictionary, left: int, limit: int, _one_shot: bool) -> void:
+	var me := multiplayer.get_unique_id()
+	_kills = int(scores.get(me, 0))
+	var best := 0
 	for id in scores:
 		if id != me:
 			best = maxi(best, int(scores[id]))
-	_score_label.text = "%d:%02d   You %d   Best enemy %d   First to %d" % [left / 60, left % 60, mine, best, limit]
+	_score_label.text = "%d:%02d   You %d   Best enemy %d   First to %d   Players %d" % [left / 60, left % 60, _kills, best, limit, _men.size() + 1]
 
 
-func _end_match() -> void:
-	var top: int = 0
-	for id in _scores:
-		top = maxi(top, int(_scores[id]))
-	_over.rpc(top)
-	_scores = {}
-	_ends_at = Time.get_ticks_msec() + _minutes * 60000
-
-
-@rpc("authority", "call_local", "reliable")
-func _over(top: int) -> void:
-	if not _online:
-		return
+func _on_over(top: int) -> void:
 	var word: String = "You win!" if top > 0 and _kills == top else "Match over"
 	hud.say("%s Top score: %d. New round." % [word, top], 6.0)
 	_kills = 0
 	_respawn()
+	for id in _men:
+		_men[id]["node"].revive()

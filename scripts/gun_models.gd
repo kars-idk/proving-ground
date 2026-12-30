@@ -16,7 +16,8 @@ const RED: = Color("a0241a")
 const BRASS: = Color("b8893a")
 
 
-static func build(stats: Dictionary, loadout: Dictionary, lib: MaterialLibrary) -> GunRig:
+# world = a rifle carried by another player: no first-person hands, normal depth and shadows
+static func build(stats: Dictionary, loadout: Dictionary, lib: MaterialLibrary, world: bool = false) -> GunRig:
 	var rig: = GunRig.new()
 	rig.optic = stats["optic"]
 	var body: = _kit()
@@ -33,14 +34,15 @@ static func build(stats: Dictionary, loadout: Dictionary, lib: MaterialLibrary) 
 	if stats["laser"]:
 		_laser(rig, stats, body)
 	_details(body, stats, loadout)
-	_right_hand(body)
-	_left_hand(hand, loadout["grip"])
-	rig.body = _part(rig, body, lib, "body")
-	rig.bolt = _part(rig, bolt, lib, "bolt")
-	rig.magazine = _part(rig, mag, lib, "magazine")
-	rig.handle = _part(rig, handle, lib, "handle")
-	rig.trigger = _part(rig, trig, lib, "trigger")
-	rig.support = _part(rig, hand, lib, "support")
+	if not world:
+		_right_hand(body)
+		_left_hand(hand, loadout["grip"])
+	rig.body = _part(rig, body, lib, "body", world)
+	rig.bolt = _part(rig, bolt, lib, "bolt", world)
+	rig.magazine = _part(rig, mag, lib, "magazine", world)
+	rig.handle = _part(rig, handle, lib, "handle", world)
+	rig.trigger = _part(rig, trig, lib, "trigger", world)
+	rig.support = _part(rig, hand, lib, "support", world)
 	return rig
 
 
@@ -50,12 +52,13 @@ static func _kit() -> MeshKit:
 	return m
 
 
-static func _part(rig: GunRig, kit: MeshKit, lib: MaterialLibrary, part_name: String) -> MeshInstance3D:
+static func _part(rig: GunRig, kit: MeshKit, lib: MaterialLibrary, part_name: String, world: bool = false) -> MeshInstance3D:
 	var node: = MeshInstance3D.new()
 	node.name = part_name
-	node.mesh = kit.build(lib, true)
-	node.layers = 2
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.mesh = kit.build(lib, not world)
+	if not world:
+		node.layers = 2
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rig.add_child(node)
 	return node
 
