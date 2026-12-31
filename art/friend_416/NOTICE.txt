@@ -1,0 +1,10 @@
+The rifle in this folder comes from SpacetrekPMC by SPMK2
+https://github.com/SPMK2/SpacetrekPMC  (commit edfd0c7, source file AEMEATH_COMBAT.blend)
+Used under the MIT licence in LICENSE.txt.
+
+Changes for this game (tools/export_rifle.py): converted to glTF; the glass inside the
+scope eyepiece removed so the game can draw its own scope view; split into parts so that
+attachments can be removed; surface values and contact shading baked into the vertices.
+The geometry is otherwise at the author's full detail.
+
+The character and faction artwork in that project belong to other owners and are not used.

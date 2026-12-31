@@ -9,9 +9,13 @@ const PORT := 24567
 const MAX_PER_ROOM := 8
 const MAX_ROOMS := 20
 const RESPAWN_SECONDS := 3.0
+# loaded only when used: the dedicated server copies this file alone
+const RELAY := "res://scripts/relay_peer.gd"
+
 const ZONE_DAMAGE := {"head": 4.0, "torso": 1.0, "pelvis": 0.9, "arm": 0.6, "leg": 0.65}
 
 signal joined(players: Dictionary, room: String)
+signal room_ready(code: String)
 signal failed(message: String)
 signal closed(message: String)
 signal player_added(id: int, info: Dictionary)
@@ -28,6 +32,7 @@ var serving := false
 var _one_room := false
 var online := false        # true once the server has let us into a room
 var verbose := false
+var room_code := ""        # the code to share, when playing by room code
 var _wanted := {}          # what to send once the connection opens
 var _address := ""
 var _trying_until := 0.0   # keep retrying while a sleeping free server wakes up
@@ -42,8 +47,10 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
 	multiplayer.server_disconnected.connect(func():
-		leave()
-		closed.emit("Lost the connection"))
+		var why := "The host left the room" if room_code != "" else "Lost the connection"
+		(func():
+			leave()
+			closed.emit(why)).call_deferred())
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 
 
@@ -70,6 +77,46 @@ func host(info: Dictionary, rules: Dictionary, port: int = PORT) -> String:
 	_one_room = true  # one phone, one match: room codes only matter on a server
 	s_join.rpc_id(1, "local", info, rules)
 	return ""
+
+
+# ---------------------------------------------------------------- by room code
+
+# This phone runs the match; friends reach it through the relay with the code.
+func host_room(info: Dictionary, rules: Dictionary) -> void:
+	leave()
+	var peer: MultiplayerPeer = load(RELAY).new()
+	peer.room_ready.connect(func(code: String):
+		room_code = code
+		room_ready.emit(code))
+	peer.relay_failed.connect(_on_relay_failed)
+	(multiplayer as SceneMultiplayer).server_relay = false
+	peer.host_room()
+	multiplayer.multiplayer_peer = peer
+	serving = true
+	_one_room = true
+	s_join.rpc_id(1, "local", info, rules)
+
+
+# Returns "" on success, otherwise why not.
+func join_room(typed: String, info: Dictionary) -> String:
+	leave()
+	var script = load(RELAY)
+	if not script.looks_like_code(typed):
+		return "A room code is 6 characters, like 1K7QMX"
+	var peer: MultiplayerPeer = script.new()
+	peer.relay_failed.connect(_on_relay_failed)
+	room_code = script.tidy(typed)
+	_wanted = {"room": "local", "info": info, "rules": {}}
+	peer.join_room(typed)
+	multiplayer.multiplayer_peer = peer
+	return ""
+
+
+func _on_relay_failed(why: String) -> void:
+	# after this call returns, so the peer is not closed from inside its own poll
+	(func():
+		leave()
+		failed.emit(why)).call_deferred()
 
 
 static func full_address(typed: String) -> String:
@@ -116,6 +163,8 @@ func leave() -> void:
 	_room_of = {}
 	_trying_until = 0.0
 	_retry_at = 0.0
+	_wanted = {}
+	room_code = ""
 	if multiplayer.multiplayer_peer and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
@@ -128,6 +177,8 @@ func _on_connected() -> void:
 
 
 func _on_failed() -> void:
+	if room_code != "":
+		return  # the relay says why, itself
 	var now := Time.get_ticks_msec() / 1000.0
 	if now < _trying_until:
 		_retry_at = now + 3.0
@@ -187,7 +238,7 @@ func _clean_info(info: Dictionary) -> Dictionary:
 	var loadout := {}
 	var given = info.get("loadout", {})
 	if given is Dictionary:
-		for key in ["weapon", "optic", "muzzle", "grip", "stock", "magazine", "laser"]:
+		for key in ["weapon", "optic", "muzzle", "grip", "stock", "magazine", "laser", "parts"]:
 			loadout[key] = clampi(int(given.get(key, 0)), 0, 15)
 	return {"loadout": loadout}
 

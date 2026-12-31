@@ -16,6 +16,7 @@ const DEFAULTS: = {
 	"gyro_invert_y": false,
 	"ads_toggle": true,
 	"ads_look": true,
+	"fire_look": true,
 	"fire_toggle": false,
 	"lean_toggle": true,
 	"breath_toggle": false,
@@ -42,7 +43,7 @@ const DEFAULTS: = {
 	}
 
 var values: Dictionary = { }
-var loadout: Dictionary = { "weapon": 0, "optic": 2, "muzzle": 0, "grip": 0, "stock": 0, "magazine": 0, "laser": 0 }
+var loadout: Dictionary = { "weapon": 0, "optic": 2, "muzzle": 0, "grip": 0, "stock": 0, "magazine": 0, "laser": 0, "parts": 0 }
 var hud_layout: Dictionary = { }
 
 var _dirty: = false

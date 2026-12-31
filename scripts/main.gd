@@ -839,6 +839,9 @@ func _build_net() -> void:
 	net.name = "Net"
 	add_child(net)
 	net.joined.connect(_on_joined)
+	net.room_ready.connect(func(code: String):
+		_net_label.text = "Room code: " + code
+		hud.say("Room code: " + code, 10.0))
 	net.failed.connect(_on_net_failed)
 	net.closed.connect(_on_net_failed)
 	net.player_added.connect(_add_man)
@@ -878,33 +881,39 @@ func _build_net() -> void:
 	panel.add_theme_constant_override("separation", 8)
 	box.add_child(panel)
 
-	var address := _field(panel, "Server address or friend's IP", _saved("address"))
-	var room := _field(panel, "Room code, same for both", _saved("room"))
 	var time_pick := _choice(panel, ["3 minutes", "5 minutes", "10 minutes"], 1)
 	var kill_pick := _choice(panel, ["First to 10", "First to 20", "First to 30"], 1)
 	var mode_pick := _choice(panel, ["Normal damage", "One shot kills"], 0)
 	var rules := func() -> Dictionary:
 		return {"minutes": [3, 5, 10][time_pick.selected], "limit": [10, 20, 30][kill_pick.selected],
 				"one_shot": mode_pick.selected == 1}
-	_button(panel, "JOIN SERVER").pressed.connect(func():
-		_keep("address", address.text)
-		_keep("room", room.text)
+	_button(panel, "CREATE ROOM").pressed.connect(func():
 		_leave()
-		var problem := net.join(address.text, room.text, _my_info(), rules.call())
-		_net_label.text = problem if problem != "" else "Connecting... a sleeping server takes a minute")
-	_button(panel, "HOST ON THIS PHONE").pressed.connect(func():
+		_net_label.text = "Making your room..."
+		net.host_room(_my_info(), rules.call()))
+	var room := _field(panel, "Friend's room code", _saved("code"))
+	room.max_length = 8
+	_button(panel, "JOIN WITH CODE").pressed.connect(func():
+		_keep("code", room.text)
 		_leave()
-		var problem := net.host(_my_info(), rules.call())
-		if problem != "":
-			_net_label.text = problem
-			return
-		var mine := PackedStringArray()
-		for a in IP.get_local_addresses():
-			if a.begins_with("192.") or a.begins_with("10.") or a.begins_with("172.") or a.begins_with("100."):
-				mine.append(a)
-		_net_label.text = "Your IP: " + ", ".join(mine)
-		hud.say("Hosting. IP: " + ", ".join(mine), 8.0))
+		var problem := net.join_room(room.text, _my_info())
+		_net_label.text = problem if problem != "" else "Looking for the room...")
 	_button(panel, "LEAVE").pressed.connect(_leave)
+	# for someone who runs the dedicated server from the server folder
+	var own := _button(panel, "Own server (optional)")
+	var extra := VBoxContainer.new()
+	extra.add_theme_constant_override("separation", 8)
+	extra.visible = false
+	panel.add_child(extra)
+	own.pressed.connect(func(): extra.visible = not extra.visible)
+	var address := _field(extra, "Server name", _saved("address"))
+	var server_room := _field(extra, "Room word, same for both", _saved("room"))
+	_button(extra, "JOIN SERVER").pressed.connect(func():
+		_keep("address", address.text)
+		_keep("room", server_room.text)
+		_leave()
+		var problem := net.join(address.text, server_room.text, _my_info(), rules.call())
+		_net_label.text = problem if problem != "" else "Connecting... a sleeping server takes a minute")
 	_net_label = Label.new()
 	_net_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_net_label.custom_minimum_size = Vector2(450, 0)
@@ -978,7 +987,8 @@ func _on_joined(players: Dictionary, room: String) -> void:
 	for id in players:
 		_add_man(id, players[id])
 	_respawn()
-	_net_label.text = "In room " + room if not net.serving else _net_label.text
+	if not net.serving:
+		_net_label.text = "In room " + (net.room_code if net.room_code != "" else room)
 	resume()
 
 
@@ -1154,7 +1164,8 @@ func _on_board(scores: Dictionary, left: int, limit: int, _one_shot: bool) -> vo
 	for id in scores:
 		if id != me:
 			best = maxi(best, int(scores[id]))
-	_score_label.text = "%d:%02d   You %d   Best enemy %d   First to %d   Players %d" % [left / 60, left % 60, _kills, best, limit, _men.size() + 1]
+	var share := "Code %s   " % net.room_code if net.room_code != "" else ""
+	_score_label.text = share + "%d:%02d   You %d   Best enemy %d   First to %d   Players %d" % [left / 60, left % 60, _kills, best, limit, _men.size() + 1]
 
 
 func _on_over(top: int) -> void:

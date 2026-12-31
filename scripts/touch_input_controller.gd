@@ -9,7 +9,8 @@ signal slid(id: String, travel: Vector2)
 
 const STICK_RADIUS: = 130.0
 const SPRINT_PUSH: = 1.45
-const LOOK_WHILE_HELD: Array = ["fire", "fire_left", "breath", "look"]
+const LOOK_WHILE_HELD: Array = ["breath", "look"]
+const FIRE_BUTTONS: Array = ["fire", "fire_left"]
 const SLIDERS: Array = ["lean_l", "lean_r"]
 
 var hud: Hud
@@ -94,7 +95,8 @@ func _drag(index: int, at: Vector2, relative: Vector2) -> void:
 			var button: String = touch["id"]
 			if button in SLIDERS:
 				slid.emit(button, at - touch["start"])
-			elif button in LOOK_WHILE_HELD or (button == "ads" and Settings.flag("ads_look")):
+			elif button in LOOK_WHILE_HELD or (button == "ads" and Settings.flag("ads_look")) \
+					or (button in FIRE_BUTTONS and Settings.flag("fire_look")):
 				_look += relative
 		"move":
 			var offset: = at - _stick_origin

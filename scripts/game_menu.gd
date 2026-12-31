@@ -22,6 +22,7 @@ const PAGES: Array = [
 		["gyro_invert_y", "Flip gyro up/down", OFF_ON],
 		["ads_toggle", "Aim button", [[true, "Tap on, tap off"], [false, "Hold to aim"]]],
 		["ads_look", "Look around with the aim button finger", OFF_ON],
+		["fire_look", "Look around with the fire button finger", OFF_ON],
 		["fire_toggle", "Fire button (full auto)", [[false, "Hold to fire"], [true, "Tap on, tap off"]]],
 		["lean_toggle", "Lean buttons", [[true, "Tap on, tap off"], [false, "Hold to lean"]]],
 		["breath_toggle", "Hold breath button", [[false, "Hold"], [true, "Tap on, tap off"]]],
@@ -161,11 +162,17 @@ func _restore_defaults() -> void:
 func _build_loadout(rows: VBoxContainer) -> void:
 	for slot in WeaponData.SLOTS:
 		var row: = _row(rows, WeaponData.SLOT_TITLES[slot], func(direction: int):
-			var total: = WeaponData.count(slot)
-			Settings.set_loadout(slot, posmod(int(Settings.loadout[slot]) + direction, total))
+			if slot != "weapon" and WeaponData.is_build(Settings.loadout):
+				# a finished build: each of its own parts is either on the rifle or off it
+				var bit: int = WeaponData.PART_BITS.get(slot, 0)
+				if bit:
+					Settings.set_loadout("parts", int(Settings.loadout["parts"]) ^ bit)
+			else:
+				var total: = WeaponData.count(slot)
+				Settings.set_loadout(slot, posmod(int(Settings.loadout[slot]) + direction, total))
 			refresh())
 		_refreshers.append(func():
-			row.text = WeaponData.label(slot, int(Settings.loadout[slot])))
+			row.text = WeaponData.shown(Settings.loadout, slot))
 	_stats = _label("", 26, Color(0.82, 0.8, 0.7))
 	_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rows.add_child(_stats)

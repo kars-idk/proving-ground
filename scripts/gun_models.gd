@@ -18,6 +18,8 @@ const BRASS: = Color("b8893a")
 
 # world = a rifle carried by another player: no first-person hands, normal depth and shadows
 static func build(stats: Dictionary, loadout: Dictionary, lib: MaterialLibrary, world: bool = false) -> GunRig:
+	if stats.has("model"):
+		return ImportedRifle.build(stats, lib, world)
 	var rig: = GunRig.new()
 	rig.optic = stats["optic"]
 	var body: = _kit()

@@ -5,35 +5,24 @@ Godot 4.7.2 project. Open the folder in Godot, or build the Android APK with
 
 ## Play with a friend anywhere
 
-### A. Your own server (both of you just type an address)
+1. Tap **PLAY ONLINE**, then **CREATE ROOM**. A code like `1K7QMX` appears.
+2. Send the code to your friend, and keep the game open.
+3. Your friend taps **PLAY ONLINE**, types the code and taps **JOIN WITH CODE**.
 
-1. Put this folder in a GitHub repository.
-2. On render.com choose **New > Web Service** and pick the repository.
-   It finds the `Dockerfile`. Choose the **Free** instance and the **Frankfurt** region.
-3. When it says it is live, copy the address (something like `name.onrender.com`).
-4. In the game: **PLAY ONLINE**, type that address and any room code,
-   tap **JOIN SERVER**. Your friend types the same two things.
+Nobody types or sees an IP address. The host's phone runs the match, and the two phones
+pass messages through a free public MQTT relay (HiveMQ, with EMQX and Mosquitto as
+spares). The relay is shared and offers no guarantee of speed or uptime, and what passes
+through it is not private: positions, shots and hits only.
 
-The free server goes to sleep after 15 minutes with nobody connected.
-The next join takes about a minute while it wakes up.
+### Own server (optional)
 
-### B. No server: one phone hosts
-
-On the same Wi-Fi, one player taps **HOST ON THIS PHONE** and reads out the IP
-shown. The other types it and taps **JOIN SERVER**. Room codes do not matter here.
-
-Over the internet, a phone usually cannot be reached directly. A private network
-app such as Tailscale (free personal plan, non-commercial use) is one way around
-that: install it on both phones, put both in the same network, and use the
-host's `100.x.x.x` address. This has not been tried with this game.
-
-### Run the server on a computer
-
-    GODOT=/path/to/godot ./server/run_local.sh
-
-It listens on port 24567.
+For a server of your own, put this folder's repository on render.com as a **Web Service**
+(it finds the `Dockerfile`), then type its name under **Own server** in the game.
+On a computer: `GODOT=/path/to/godot ./server/run_local.sh` (port 24567).
 
 ## Credits
 
 Player model and animations: Universal Animation Library by Quaternius (CC0),
 licence in `art/soldier/LICENSE.txt`.
+
+416 A5 rifle: SpacetrekPMC by SPMK2 (MIT), see `art/friend_416/NOTICE.txt`.
