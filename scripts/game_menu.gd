@@ -5,6 +5,7 @@ extends Control
 signal resume_requested
 signal edit_hud_requested
 signal reset_requested
+signal map_requested
 
 const TABS: Array = ["LOADOUT", "CONTROLS", "RECOIL & BALLISTICS", "GRAPHICS & SOUND"]
 const OFF_ON: Array = [[false, "Off"], [true, "On"]]
@@ -115,22 +116,25 @@ func _ready() -> void:
 	var footer: = HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 14)
 	column.add_child(footer)
-	_resume = _button("START", 360)
+	_resume = _button("START", 300)
 	_resume.pressed.connect(func(): resume_requested.emit())
 	footer.add_child(_resume)
-	var edit: = _button("MOVE BUTTONS", 300)
+	var edit: = _button("MOVE BUTTONS", 280)
 	edit.pressed.connect(func(): edit_hud_requested.emit())
 	footer.add_child(edit)
-	var reset: = _button("RESET TARGETS", 300)
+	var reset: = _button("RESET TARGETS", 280)
 	reset.pressed.connect(func(): reset_requested.emit())
+	var map_button: = _button("TDM MAP", 220)
+	map_button.pressed.connect(func(): map_requested.emit())
 	footer.add_child(reset)
-	var defaults: = _button("DEFAULT SETTINGS", 340)
+	footer.add_child(map_button)
+	var defaults: = _button("DEFAULT SETTINGS", 320)
 	defaults.pressed.connect(_restore_defaults)
 	footer.add_child(defaults)
 	var space: = Control.new()
 	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	footer.add_child(space)
-	var quit: = _button("QUIT", 180)
+	var quit: = _button("QUIT", 150)
 	quit.pressed.connect(func():
 		Settings.save_file()
 		get_tree().quit())

@@ -1,6 +1,6 @@
 # Proving Ground
 
-**Get the game (Android):** open [download/ProvingGround-0.7.0.apk](download/ProvingGround-0.7.0.apk)
+**Get the game (Android):** open [download/ProvingGround-0.8.0.apk](download/ProvingGround-0.8.0.apk)
 and tap the download button.
 
 Godot 4.7.2 project. Open the folder in Godot, or build the Android APK with

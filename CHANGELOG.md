@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+- Added: the team deathmatch map. Online matches are played on it, and the TDM MAP button in the
+  menu lets you walk it alone (press it again to go back). Not play-tested.
+
 ## 0.7.0
 - Added: the equipment from SPMK2's SpacetrekPMC on the game's soldiers: helmet with night
   vision mount, ear defenders, amber glasses, plate carrier, belt, thigh holster, knee pads and

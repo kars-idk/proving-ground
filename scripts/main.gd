@@ -268,6 +268,7 @@ func _connect_signals() -> void:
 	menu.edit_hud_requested.connect(edit_hud)
 	menu.reset_requested.connect(reset_range)
 	menu.reset_requested.connect(func(): _clear_range())
+	menu.map_requested.connect(_switch_map)
 
 
 
@@ -729,7 +730,11 @@ class SteadyBody extends PlayerBody:
 		super.simulate(delta, move, sprint_requested and not _spent, aiming, yaw, weight)
 
 
-const SPAWNS := [Vector3(-15, 40.1, 0), Vector3(15, 40.1, -30), Vector3(15, 40.1, 0), Vector3(-15, 40.1, -30)]
+# the owner's team deathmatch map, built above the range; open spots at both team ends
+const TDM_MAP := preload("res://art/tdm_map/map.gltf")
+const MAP_HEIGHT := 40.0
+const SPAWNS := [Vector3(9, 40.1, 37), Vector3(-9, 40.1, -37), Vector3(18, 40.1, 35), Vector3(-18, 40.1, -35),
+		Vector3(-9, 40.1, 30), Vector3(9, 40.1, -30), Vector3(18, 40.1, 30), Vector3(-18, 40.1, -30)]
 var net: Net
 var blood: BloodEffects
 var _online := false
@@ -976,6 +981,8 @@ func _my_info() -> Dictionary:
 
 
 func _on_joined(players: Dictionary, room: String) -> void:
+	if _arena != null and is_instance_valid(_arena):
+		_arena.queue_free()
 	_online = true
 	_hp = 100
 	_dead = false
@@ -993,34 +1000,34 @@ func _on_joined(players: Dictionary, room: String) -> void:
 
 
 func _build_arena() -> void:
-	_block(Vector3(0, 39.75, -15), Vector3(36, 0.5, 36), Color(0.28, 0.28, 0.27))
-	for side in [-1.0, 1.0]:
-		_block(Vector3(18.0 * side, 41.75, -15), Vector3(0.5, 3.5, 36), Color(0.4, 0.38, 0.34))
-		_block(Vector3(0, 41.75, -15 + 18.0 * side), Vector3(36, 3.5, 0.5), Color(0.4, 0.38, 0.34))
-		_block(Vector3(8.0 * side, 41.0, -8), Vector3(5, 2, 0.6), Color(0.3, 0.34, 0.25))
-		_block(Vector3(8.0 * side, 41.0, -22), Vector3(0.6, 2, 5), Color(0.3, 0.34, 0.25))
-		_block(Vector3(3.0 * side, 40.55, -15 - 6.0 * side), Vector3(1.4, 1.1, 1.4), Color(0.35, 0.25, 0.15))
-	_block(Vector3(0, 41.25, -15), Vector3(4, 2.5, 4), Color(0.25, 0.27, 0.3))
+	var map: Node3D = TDM_MAP.instantiate()
+	map.position.y = MAP_HEIGHT
+	_arena.add_child(map)
+	for part: MeshInstance3D in map.find_children("*", "MeshInstance3D", true, false):
+		part.create_trimesh_collision()
+		for solid in part.find_children("*", "StaticBody3D", true, false):
+			solid.set_meta("surface", "concrete")
 
 
-func _block(at: Vector3, size: Vector3, color: Color) -> void:
-	var solid := StaticBody3D.new()
-	solid.position = at
-	solid.set_meta("surface", "concrete")
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	shape.shape = box
-	solid.add_child(shape)
-	var cube := BoxMesh.new()
-	cube.size = size
-	var node := MeshInstance3D.new()
-	node.mesh = cube
-	var skin := StandardMaterial3D.new()
-	skin.albedo_color = color
-	node.material_override = skin
-	solid.add_child(node)
-	_arena.add_child(solid)
+# walk the map alone, or go back to the range
+func _switch_map() -> void:
+	if _online:
+		return
+	blood.clear()
+	if _arena != null and is_instance_valid(_arena) and not _arena.is_queued_for_deletion():
+		_arena.queue_free()
+		_arena = null
+		body.position = SPAWN
+		view.yaw = 0.0
+	else:
+		_arena = Node3D.new()
+		add_child(_arena)
+		_build_arena()
+		body.position = SPAWNS[0]
+		view.yaw = atan2(body.position.x, body.position.z)
+	body.velocity = Vector3.ZERO
+	view.pitch = 0.0
+	resume()
 
 
 func _respawn() -> void:
@@ -1030,7 +1037,7 @@ func _respawn() -> void:
 	body.set_stance(PlayerBody.Stance.STAND)
 	body.velocity = Vector3.ZERO
 	body.set_lean(0.0)
-	view.yaw = atan2(body.position.x, body.position.z + 15.0)
+	view.yaw = atan2(body.position.x, body.position.z)
 	view.pitch = 0.0
 	weapon.refill()
 
@@ -1041,6 +1048,7 @@ func _leave() -> void:
 		_drop(id)
 	if _online:
 		_arena.queue_free()
+		_arena = null
 		body.position = SPAWN
 		body.velocity = Vector3.ZERO
 		blood.clear()
