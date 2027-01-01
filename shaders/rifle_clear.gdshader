@@ -2,7 +2,7 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, fog_disabled, shadows_disabled;
 
-uniform float opacity = 0.55;
+uniform float opacity = 0.46;
 uniform float z_clip = 0.35;
 
 void vertex() {

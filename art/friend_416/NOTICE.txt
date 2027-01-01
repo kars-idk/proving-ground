@@ -4,7 +4,8 @@ Used under the MIT licence in LICENSE.txt.
 
 Changes for this game (tools/export_rifle.py): converted to glTF; the glass inside the
 scope eyepiece removed so the game can draw its own scope view; split into parts so that
-attachments can be removed; surface values and contact shading baked into the vertices.
-The geometry is otherwise at the author's full detail.
+attachments can be removed; one cartridge kept separately so the game can feed rounds up the
+magazine; the faction insignia left out (0.7.0; 0.6.0 still carried them by mistake); surface
+values and contact shading baked into the vertices. The geometry is otherwise at full detail.
 
 The character and faction artwork in that project belong to other owners and are not used.

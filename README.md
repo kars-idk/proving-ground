@@ -1,6 +1,6 @@
 # Proving Ground
 
-**Get the game (Android):** open [download/ProvingGround-0.6.0.apk](download/ProvingGround-0.6.0.apk)
+**Get the game (Android):** open [download/ProvingGround-0.7.0.apk](download/ProvingGround-0.7.0.apk)
 and tap the download button.
 
 Godot 4.7.2 project. Open the folder in Godot, or build the Android APK with
@@ -28,4 +28,5 @@ On a computer: `GODOT=/path/to/godot ./server/run_local.sh` (port 24567).
 Player model and animations: Universal Animation Library by Quaternius (CC0),
 licence in `art/soldier/LICENSE.txt`.
 
-416 A5 rifle: SpacetrekPMC by SPMK2 (MIT), see `art/friend_416/NOTICE.txt`.
+416 A5 rifle and soldier equipment: SpacetrekPMC by SPMK2 (MIT), see `art/friend_416/NOTICE.txt`
+and `art/friend_gear/NOTICE.txt`.

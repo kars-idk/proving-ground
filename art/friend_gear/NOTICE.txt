@@ -1,0 +1,12 @@
+The equipment in this folder comes from SpacetrekPMC by SPMK2
+https://github.com/SPMK2/SpacetrekPMC  (commit edfd0c7, source file AEMEATH_COMBAT.blend)
+Used under the MIT licence in LICENSE.txt.
+
+Used: helmet, ear defenders, shooting glasses, plate carrier, belt, thigh holster with pistol,
+knee pads and boots. The gloves in the game are the game's own, coloured after his.
+
+Changes for this game (tools/export_gear.py): each piece un-posed and refitted to the game's
+soldier; stitching and very small details left out and dense meshes thinned so that phones can
+draw several soldiers; converted to glTF.
+
+The character, her body suit and the faction artwork in that project are not used.

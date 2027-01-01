@@ -21,3 +21,4 @@ var muzzle: = Vector3(0, 0, -0.47)
 var port: = Vector3(0.022, 0.006, -0.036)
 var laser_origin: = Vector3.ZERO
 var has_laser: = false
+var rounds: MagRounds   # only on see-through magazines

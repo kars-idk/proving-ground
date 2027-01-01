@@ -6,8 +6,9 @@ const STEEL: = Color("494b4f")
 const BRIGHT: = Color("9a9892")
 const POLY: = Color("33342f")
 const RUBBER: = Color("181818")
-const GLOVE: = Color("4a4336")
-const GUARD: = Color("262520")
+const GLOVE: = Color("7d6344")
+const GUARD: = Color("4c3b27")
+const GAUNTLET: = Color("a9966f")
 const SLEEVE: = Color("6a7050")
 const DARK: = Color("080808")
 const EDGE: = Color("5a5d61")
@@ -29,7 +30,9 @@ static func build(stats: Dictionary, loadout: Dictionary, lib: MaterialLibrary, 
 	var trig: = _kit()
 	var hand: = _kit()
 	_rifle(rig, stats, loadout, body, bolt, handle, trig)
-	_magazine(int(loadout["magazine"]), Color(stats["furniture"]), mag)
+	var clear: bool = int(loadout["magazine"]) == WeaponData.CLEAR_MAG
+	if not clear:
+		_magazine(int(loadout["magazine"]), Color(stats["furniture"]), mag)
 	_muzzle_device(rig, loadout, body)
 	_foregrip(loadout, body)
 	_sights(rig, stats, body)
@@ -45,7 +48,60 @@ static func build(stats: Dictionary, loadout: Dictionary, lib: MaterialLibrary, 
 	rig.handle = _part(rig, handle, lib, "handle", world)
 	rig.trigger = _part(rig, trig, lib, "trigger", world)
 	rig.support = _part(rig, hand, lib, "support", world)
+	if clear:
+		_clear_magazine(rig, Color(stats["furniture"]), lib, world)
 	return rig
+
+
+# a smoked body with the rounds showing through: opaque collar, spine and floor plate
+static func _clear_magazine(rig: GunRig, furniture: Color, lib: MaterialLibrary, world: bool) -> void:
+	var frame := _kit()
+	frame.use("polymer", furniture).extrude([0.053, -0.213, 0.111, -0.196, 0.115, -0.209, 0.057, -0.227], 0.0122, 0.002)
+	for side in [-1.0, 1.0]:
+		frame.ridge(side * 0.0112, [0.027, -0.05, 0.083, -0.05, 0.084, -0.08, 0.028, -0.08], 0.0008)
+		frame.ridge(side * 0.0112, [0.028, -0.08, 0.031, -0.08, 0.032, -0.108, 0.042, -0.165, 0.057, -0.215, 0.054, -0.216, 0.039, -0.165, 0.029, -0.108], 0.0007)
+		frame.ridge(side * 0.0112, [0.082, -0.08, 0.085, -0.095, 0.093, -0.145, 0.109, -0.201, 0.106, -0.202, 0.090, -0.146, 0.082, -0.096, 0.079, -0.08], 0.0007)
+	rig.magazine.mesh = frame.build(lib, not world)
+
+	var smoke := _kit()
+	smoke.use("polymer", Color("20241a")).extrude([0.027, -0.05, 0.083, -0.05, 0.085, -0.095, 0.093, -0.145, 0.109, -0.201,
+			0.055, -0.217, 0.04, -0.165, 0.03, -0.108], 0.0108, 0.0025)
+	var shell := MeshInstance3D.new()
+	shell.name = "shell"
+	shell.mesh = smoke.build(lib, not world)
+	var glass := ShaderMaterial.new()
+	glass.shader = load("res://shaders/rifle_clear.gdshader")
+	glass.set_shader_parameter("opacity", 0.42)
+	glass.set_shader_parameter("z_clip", 1.0 if world else MaterialLibrary.VIEW_Z_CLIP)
+	shell.material_override = glass
+	if not world:
+		shell.layers = 2
+		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rig.magazine.add_child(shell)
+
+	var cartridge := _kit()
+	cartridge.use("steel", BRASS).cylinder(Vector3(0, 0, 0.026), Vector3(0, 0, -0.011), 0.0047, 0.0047, 12)
+	cartridge.cylinder(Vector3(0, 0, -0.011), Vector3(0, 0, -0.015), 0.0047, 0.0031, 12, false, false)
+	cartridge.use("steel", Color("9c5a34")).cylinder(Vector3(0, 0, -0.015), Vector3(0, 0, -0.027), 0.0031, 0.0009, 12, false, true)
+	cartridge.use("dark", DARK).disc(Vector3(0, 0, 0.0262), Vector3.BACK, 0.0, 0.0016, 8)
+	rig.rounds = MagRounds.create(_magazine_slots(), cartridge.build(lib, not world), 30, 0.0048, lib, world)
+	rig.magazine.add_child(rig.rounds)
+
+
+# the centre line of the curved body, one place per round in a column: [y, z, angle]
+static func _magazine_slots() -> Array:
+	var line := [Vector2(-0.05, -0.055), Vector2(-0.095, -0.056), Vector2(-0.145, -0.066), Vector2(-0.2, -0.081)]  # y, z
+	var out := []
+	for i in 15:
+		var y := -0.056 - i * 0.0103
+		var k := 0
+		while k < line.size() - 2 and y < line[k + 1].x:
+			k += 1
+		var a: Vector2 = line[k]
+		var b: Vector2 = line[k + 1]
+		var t := (y - a.x) / (b.x - a.x)
+		out.append([y, lerpf(a.y, b.y, t), atan2(a.y - b.y, a.x - b.x)])
+	return out
 
 
 static func _kit() -> MeshKit:
@@ -390,56 +446,152 @@ static func _holographic(rig: GunRig, body: MeshKit, mount: float) -> void:
 	rig.eye_z = 0.18
 
 
-# open reflex sight: clamp base, tall window at the front, dial, ribbed hood at the back
+# The four-reticle reflex sight from the owner's photo: rail clamp with two big hex screws,
+# flat body, rounded window at the front, numbered brightness dial, and at the back a ribbed
+# roof with the windage screw and UP / R markings on its left side.
+const HOUSING := Color("2d2e32")
+const HOUSING_EDGE := Color("45474c")
+
+
 static func _reflex(rig: GunRig, body: MeshKit, mount: float) -> void:
-	var y: = mount + 0.04
+	var y := mount + 0.036
 	rig.axis_y = y
-	var hw: = 0.017
-	var hh: = 0.0135
-	var z: = -0.03
-	var deck: = mount + 0.0165
+	var hw := 0.0165
+	var hh := 0.0125
+	var z := -0.032
+	var deck := mount + 0.0195
 
-	# rail clamp with its two hex bolts, then the flat deck on top
-	body.use("alloy", ALLOY).chamfer_box(Vector3(0, mount + 0.0042, 0.002), Vector3(0.029, 0.0084, 0.078), 0.0016)
-	body.use("alloy", EDGE).chamfer_box(Vector3(-0.0152, mount + 0.0034, 0.002), Vector3(0.004, 0.0068, 0.066), 0.0012)
-	for at in [-0.024, 0.026]:
-		_screw(body, Vector3(-0.0172, mount + 0.0038, at), Vector3.LEFT, 0.0044)
-	body.use("alloy", ALLOY).chamfer_box(Vector3(0, mount + 0.0125, 0.003), Vector3(0.035, 0.0082, 0.096), 0.0022)
-
-	# window frame: thin walls, rounded top corners
+	# rail clamp: narrower than the body, with a lip that grips each side of the rail
+	body.use("alloy", HOUSING).chamfer_box(Vector3(0, mount + 0.0056, 0.002), Vector3(0.028, 0.0098, 0.072), 0.0012)
 	for side in [-1.0, 1.0]:
-		body.use("alloy", ALLOY).chamfer_box(Vector3(side * (hw + 0.0024), (deck + y + hh) / 2.0, z - 0.002), Vector3(0.0042, y + hh - deck, 0.013), 0.0012)
-		body.cylinder(Vector3(side * (hw - 0.0006), y + hh - 0.0006, z + 0.0045), Vector3(side * (hw - 0.0006), y + hh - 0.0006, z - 0.0085), 0.0051, 0.0051, 14)
-		# slanted cheek running back from each wall to the deck
+		body.use("alloy", HOUSING_EDGE).chamfer_box(Vector3(side * 0.0128, mount - 0.0006, 0.002), Vector3(0.0032, 0.0034, 0.072), 0.0008)
+	for at in [-0.023, 0.025]:
+		body.use("steel", HOUSING_EDGE).cylinder(Vector3(-0.0138, mount + 0.0052, at), Vector3(-0.0168, mount + 0.0052, at), 0.0052, 0.005, 16)
+		body.use("dark", DARK).disc(Vector3(-0.01695, mount + 0.0052, at), Vector3.LEFT, 0.0, 0.0024, 6)
+	body.use("dark", DARK).box(Vector3(0, mount + 0.0108, 0.004), Vector3(0.026, 0.0014, 0.078))
+
+	# the flat body
+	body.use("alloy", HOUSING).chamfer_box(Vector3(0, mount + 0.0155, 0.003), Vector3(0.035, 0.008, 0.094), 0.002)
+
+	# window: a thick rounded frame with a little hood over the top
+	_window(body, y + 0.0004, z, Vector3(0.0208, 0.0166, 0.0062), Vector3(hw - 0.0004, hh - 0.0004, 0.0036), 0.0105)
+	body.use("alloy", HOUSING).chamfer_box(Vector3(0, y + 0.0164, z + 0.0015), Vector3(0.029, 0.0024, 0.0135), 0.0008)
+	for side in [-1.0, 1.0]:
 		body.push()
-		body.move(Vector3(side * (hw + 0.0034), 0, 0))
-		body.extrude([0.027, deck - 0.001, 0.027, y + 0.008, 0.021, y + 0.006, -0.006, deck + 0.001, -0.006, deck - 0.001], 0.0012, 0.0005)
+		body.move(Vector3(side * 0.0186, 0, 0))
+		body.use("alloy", HOUSING).extrude([0.027, deck - 0.001, 0.027, y - 0.001, 0.022, y - 0.004, 0.009, deck + 0.0012, 0.009, deck - 0.001], 0.0017, 0.0005)
 		body.pop()
-	body.use("alloy", ALLOY).chamfer_box(Vector3(0, y + hh + 0.0024, z - 0.002), Vector3(hw * 2 - 0.0012, 0.0042, 0.013), 0.0012)
-	body.chamfer_box(Vector3(0, y - hh - 0.0022, z - 0.002), Vector3(hw * 2 + 0.002, 0.0046, 0.014), 0.0012)
 
-	# brightness dial with its knurled edge and coloured numbers
-	body.use("alloy", ALLOY).cylinder(Vector3(0, deck - 0.001, -0.004), Vector3(0, deck + 0.0058, -0.004), 0.0118, 0.0112, 22)
-	body.use("alloy", EDGE)
-	for i in 22:
-		var a: = TAU * i / 22.0
-		body.box(Vector3(cos(a) * 0.0117, deck + 0.0035, -0.004 + sin(a) * 0.0117), Vector3(0.0012, 0.0042, 0.0012))
-	for i in 3:
-		var a: = PI - 0.5 + i * 0.42
-		body.use("polymer", RED if i < 2 else Color("2f8a3c")).box(Vector3(cos(a) * 0.0124, deck + 0.0014, -0.004 + sin(a) * 0.0124), Vector3(0.0012, 0.0022, 0.0022))
-	body.use("bright", PAINT).box(Vector3(-0.0176, mount + 0.0125, 0.008), Vector3(0.0006, 0.0016, 0.0016))
+	# brightness dial: knurled drum, numbers round its side, red steps then green
+	var centre := Vector3(-0.0062, deck, -0.0025)
+	var radius := 0.0108
+	body.use("alloy", HOUSING).cylinder(centre - Vector3(0, 0.001, 0), centre + Vector3(0, 0.0074, 0), radius, radius, 28)
+	body.cylinder(centre + Vector3(0, 0.0074, 0), centre + Vector3(0, 0.0094, 0), radius * 0.86, radius * 0.82, 28)
+	body.use("alloy", HOUSING_EDGE)
+	for i in 34:
+		var a := TAU * i / 34.0
+		body.box(centre + Vector3(cos(a) * radius * 0.86, 0.0084, sin(a) * radius * 0.86), Vector3(0.0007, 0.0022, 0.0007))
+	for n in range(1, 8):
+		var a := (n - 5) * 0.52
+		var out := Vector3(-cos(a), 0, sin(a))
+		var right := Vector3(sin(a), 0, cos(a))
+		if n <= 5:
+			body.use("polymer", Color("c0342a"))
+		else:
+			body.use("polymer", Color("2f9a48"))
+		_stencil(body, str(n), centre + out * (radius + 0.0002) + Vector3(0, 0.0014, 0) - right * 0.0012, right, Vector3.UP, 0.0042)
+	body.use("bright", PAINT).disc(Vector3(-0.0177, mount + 0.0158, -0.0025), Vector3.LEFT, 0.0, 0.0009, 8)
 
-	# raised hood at the back, low enough to look over, with grip ribs
+	# the back: a thick ribbed roof overhanging a wedge-shaped recess, on solid cheeks
+	var top := mount + 0.028
 	for side in [-1.0, 1.0]:
-		body.use("alloy", ALLOY).chamfer_box(Vector3(side * 0.0135, deck + 0.0028, 0.038), Vector3(0.0075, 0.0062, 0.03), 0.0016)
-		_screw(body, Vector3(side * 0.0174, deck + 0.0022, 0.031), Vector3(side, 0, 0), 0.0032)
-	body.use("alloy", ALLOY).chamfer_box(Vector3(0, deck + 0.0062, 0.043), Vector3(0.033, 0.0032, 0.022), 0.0012)
-	body.use("alloy", EDGE)
-	for i in 4:
-		body.box(Vector3(0, deck + 0.0081, 0.0355 + i * 0.0049), Vector3(0.026, 0.0008, 0.0022))
+		body.push()
+		body.move(Vector3(side * 0.0152, 0, 0))
+		body.use("alloy", HOUSING).extrude([-0.052, deck - 0.001, -0.052, top - 0.003, -0.037, top - 0.003, -0.022, deck + 0.0012, -0.022, deck - 0.001], 0.0022, 0.0005)
+		body.pop()
+	body.use("alloy", HOUSING).chamfer_box(Vector3(0, top - 0.0023, 0.0375), Vector3(0.0352, 0.0046, 0.03), 0.0016)
+	body.chamfer_box(Vector3(0, deck + 0.0035, 0.047), Vector3(0.028, 0.0075, 0.012), 0.0012)
+	body.use("alloy", HOUSING_EDGE)
+	for i in 6:
+		body.chamfer_box(Vector3(0, top + 0.0003, 0.0262 + i * 0.0047), Vector3(0.028, 0.0012, 0.0024), 0.0004)
+	# the screw on the deck under the lip of the roof
+	body.use("steel", HOUSING_EDGE).cylinder(Vector3(-0.008, deck - 0.0005, 0.0145), Vector3(-0.008, deck + 0.0016, 0.0145), 0.0036, 0.0034, 14)
+	body.use("dark", DARK).disc(Vector3(-0.008, deck + 0.0018, 0.0145), Vector3.UP, 0.0, 0.0017, 6)
+	# knurled cap on the back, windage screws on the sides
+	body.use("steel", HOUSING_EDGE).cylinder(Vector3(0.004, mount + 0.017, 0.049), Vector3(0.004, mount + 0.017, 0.0565), 0.0062, 0.0062, 18)
+	body.use("dark", DARK).torus(Vector3(0.004, mount + 0.017, 0.0545), Vector3.BACK, 0.0062, 0.0006, 18, 4)
+	for side in [-1.0, 1.0]:
+		body.use("steel", HOUSING_EDGE).cylinder(Vector3(side * 0.0172, mount + 0.0155, 0.026), Vector3(side * 0.0184, mount + 0.0155, 0.026), 0.0042, 0.004, 16)
+		body.use("dark", DARK).disc(Vector3(side * 0.01855, mount + 0.0155, 0.026), Vector3(side, 0, 0), 0.0, 0.0019, 6)
 
-	_lens(rig, y, z - 0.002, hw, hh)
+	# markings, read from the left
+	body.use("bright", PAINT)
+	_stencil(body, "R", Vector3(-0.0177, mount + 0.0133, 0.008), Vector3.BACK, Vector3.UP, 0.0044)
+	_stencil(body, "UP>", Vector3(-0.0169, deck + 0.0016, 0.034), Vector3.BACK, Vector3.UP, 0.0036)
+	for i in 6:  # the turn arrow beside the windage screw
+		var a := -1.1 + i * 0.36
+		var b := a + 0.36
+		body.cylinder(Vector3(-0.0177, mount + 0.0155 + sin(a) * 0.0058, 0.026 + cos(a) * 0.0058),
+				Vector3(-0.0177, mount + 0.0155 + sin(b) * 0.0058, 0.026 + cos(b) * 0.0058), 0.00022, 0.00022, 4)
+
+	_lens(rig, y, z, hw, hh)
 	rig.eye_z = 0.175
+
+
+# a rounded rectangle ring; outer and inner are (half width, half height, corner radius)
+static func _window(m: MeshKit, y: float, z: float, outer: Vector3, inner: Vector3, depth: float) -> void:
+	var rings := []
+	for spec: Vector3 in [outer, inner]:
+		var points := PackedVector2Array()
+		for corner in [[1.0, 1.0, 0.0], [-1.0, 1.0, 0.5], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.5]]:
+			var centre := Vector2(corner[0] * (spec.x - spec.z), corner[1] * (spec.y - spec.z))
+			for i in 7:
+				var a: float = corner[2] * PI + i / 6.0 * PI / 2.0
+				points.append(centre + Vector2(cos(a), sin(a)) * spec.z + Vector2(0, y))
+		rings.append(points)
+	var out: PackedVector2Array = rings[0]
+	var into: PackedVector2Array = rings[1]
+	var near := z + depth / 2.0
+	var far := z - depth / 2.0
+	m.use("alloy", HOUSING)
+	for i in out.size():
+		var j := (i + 1) % out.size()
+		var a := out[i]
+		var b := out[j]
+		var c := into[j]
+		var d := into[i]
+		for face in [[near, Vector3.BACK], [far, Vector3.FORWARD]]:
+			var at: float = face[0]
+			m.quad(Vector3(a.x, a.y, at), Vector3(b.x, b.y, at), Vector3(c.x, c.y, at), Vector3(d.x, d.y, at), face[1])
+		var n := Vector2(b.y - a.y, a.x - b.x).normalized()
+		m.quad(Vector3(a.x, a.y, near), Vector3(b.x, b.y, near), Vector3(b.x, b.y, far), Vector3(a.x, a.y, far), Vector3(n.x, n.y, 0))
+		var k := Vector2(c.y - d.y, d.x - c.x).normalized()
+		m.quad(Vector3(d.x, d.y, near), Vector3(c.x, c.y, near), Vector3(c.x, c.y, far), Vector3(d.x, d.y, far), Vector3(-k.x, -k.y, 0))
+
+
+# painted characters as thin raised strokes, in a box 0.6 wide and 1 high
+const STROKES := {
+	"1": [[0.3, 0, 0.3, 1], [0.1, 0.75, 0.3, 1]],
+	"2": [[0, 1, 0.6, 1], [0.6, 1, 0.6, 0.5], [0.6, 0.5, 0, 0.5], [0, 0.5, 0, 0], [0, 0, 0.6, 0]],
+	"3": [[0, 1, 0.6, 1], [0.6, 1, 0.6, 0], [0.6, 0.5, 0.1, 0.5], [0.6, 0, 0, 0]],
+	"4": [[0, 1, 0, 0.45], [0, 0.45, 0.6, 0.45], [0.5, 1, 0.5, 0]],
+	"5": [[0.6, 1, 0, 1], [0, 1, 0, 0.55], [0, 0.55, 0.6, 0.5], [0.6, 0.5, 0.6, 0], [0.6, 0, 0, 0]],
+	"6": [[0.6, 1, 0, 1], [0, 1, 0, 0], [0, 0, 0.6, 0], [0.6, 0, 0.6, 0.5], [0.6, 0.5, 0, 0.5]],
+	"7": [[0, 1, 0.6, 1], [0.6, 1, 0.2, 0]],
+	"U": [[0, 1, 0, 0], [0, 0, 0.6, 0], [0.6, 0, 0.6, 1]],
+	"P": [[0, 0, 0, 1], [0, 1, 0.6, 1], [0.6, 1, 0.6, 0.5], [0.6, 0.5, 0, 0.5]],
+	"R": [[0, 0, 0, 1], [0, 1, 0.6, 1], [0.6, 1, 0.6, 0.5], [0.6, 0.5, 0, 0.5], [0.15, 0.5, 0.6, 0]],
+	">": [[0, 0.5, 0.7, 0.5], [0.4, 0.8, 0.7, 0.5], [0.4, 0.2, 0.7, 0.5]],
+}
+
+
+static func _stencil(m: MeshKit, text: String, origin: Vector3, right: Vector3, up: Vector3, height: float) -> void:
+	var at := origin
+	for letter in text:
+		for s in STROKES[letter]:
+			m.cylinder(at + right * s[0] * height + up * s[1] * height, at + right * s[2] * height + up * s[3] * height,
+					height * 0.075, height * 0.075, 4)
+		at += right * height * 0.95
 
 
 static func _prism(rig: GunRig, body: MeshKit, mount: float) -> void:
@@ -593,7 +745,9 @@ static func _finger(m: MeshKit, r0: float, r1: float, points: Array) -> void:
 
 static func _arm(m: MeshKit, wrist: Vector3, cuff: Vector3, elbow: Vector3) -> void:
 	m.use("glove", GLOVE).capsule(wrist, cuff, 0.0255, 0.029, 10)
-	m.use("glove", GUARD).torus(cuff, cuff - wrist, 0.029, 0.007, 18, 8)
+	m.use("glove", GAUNTLET).capsule(wrist.lerp(cuff, 0.42), cuff, 0.0285, 0.0305, 12)
+	m.use("glove", GUARD).torus(wrist.lerp(cuff, 0.55), cuff - wrist, 0.0292, 0.0042, 18, 6)
+	m.torus(cuff, cuff - wrist, 0.03, 0.0045, 18, 6)
 	m.use("sleeve", SLEEVE).capsule(cuff, elbow, 0.031, 0.047, 12)
 	for k in 3:
 		var at: = cuff.lerp(elbow, 0.12 + k * 0.17)

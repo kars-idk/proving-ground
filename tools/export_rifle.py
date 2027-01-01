@@ -41,6 +41,8 @@ def look(mat):
 SUPPRESSOR = ("Endcap • bevel", "Faux aperture", "Can • sealed stack", "Suppressor", "Non-slip ribs")
 
 def part_of(o):
+    if o.name.startswith("Prop • inert brass silhouette"):
+        return "round"
     if o.name.startswith("Charging"):
         return "handle"
     if o.name.startswith("Bow • interior"):
@@ -69,7 +71,22 @@ dg = bpy.context.evaluated_depsgraph_get()
 def eyepiece(o):
     centre = sum((o.matrix_world @ Vector(c) for c in o.bound_box), Vector()) / 8
     return o.name.startswith(GLASS) and (root.matrix_world.inverted() @ centre).z < 0.04
-objs = [o for o in col.all_objects if o.type in ("MESH", "FONT") and not eyepiece(o)]
+ROUND = "Prop • inert brass silhouette"
+def middle(o):
+    return sum((TO_GAME @ o.matrix_world @ Vector(c) for c in o.bound_box), Vector()) / 8
+def lean(o):   # how far a cartridge is tipped about the game's X axis
+    pts = [TO_GAME @ o.matrix_world @ v.co for v in o.data.vertices]
+    c = sum(pts, Vector()) / len(pts)
+    yy = sum((p.y - c.y) ** 2 for p in pts); zz = sum((p.z - c.z) ** 2 for p in pts)
+    yz = sum((p.y - c.y) * (p.z - c.z) for p in pts)
+    return 0.5 * math.atan2(2 * yz, yy - zz)
+cartridges = sorted((o for o in col.all_objects if o.name.startswith(ROUND)), key=lambda o: o.name)
+proto = cartridges[0]
+for o in cartridges[:12]:   # one side of the stack, top first: the slots the game feeds along
+    m = middle(o)
+    print("slot [%.4f, %.4f, %.4f]," % (m.z, -m.y, lean(o)))   # game y, game z, angle
+objs = [o for o in col.all_objects if o.type in ("MESH", "FONT") and not eyepiece(o)
+        and "Spacetrek" not in o.name and (o == proto or not o.name.startswith(ROUND))]
 print("removed", [o.name for o in col.all_objects if o.type == "MESH" and eyepiece(o)])
 for o in objs:
     ev = o.evaluated_get(dg)
@@ -97,6 +114,10 @@ for o in objs:
             [normals[tri.loops[k]] for k in order],
             [tuple(uv[tri.loops[k]].uv) if uv else (co[tri.vertices[k]].y * 20, co[tri.vertices[k]].z * 20) for k in order]))
     ev.to_mesh_clear()
+
+# the single cartridge is stored lying level at the origin
+c, back = middle(proto), Matrix.Rotation(-lean(proto), 3, "X")
+chunks["round"] = [(g, n, [back @ (p - c) for p in ps], [back @ v for v in ns], u) for g, n, ps, ns, u in chunks["round"]]
 
 # soft contact shadows baked into the vertex colours (the game has no ambient occlusion).
 # A part that can be taken off must not leave its shadow behind, so it is not an occluder

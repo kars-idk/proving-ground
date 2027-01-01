@@ -22,6 +22,9 @@ const PAGES: Array = [
 		["gyro_invert_y", "Flip gyro up/down", OFF_ON],
 		["ads_toggle", "Aim button", [[true, "Tap on, tap off"], [false, "Hold to aim"]]],
 		["ads_look", "Look around with the aim button finger", OFF_ON],
+		["show_mag", "Tilt the rifle to show a see-through mag", OFF_ON],
+		["reflex_reticle", "Reflex sight reticle", [[0, "Dot"], [1, "Cross"], [2, "Circle and dot"], [3, "Circle and cross"]]],
+		["reflex_colour", "Reflex sight colour", [["red", "Red"], ["green", "Green"]]],
 		["fire_look", "Look around with the fire button finger", OFF_ON],
 		["fire_toggle", "Fire button (full auto)", [[false, "Hold to fire"], [true, "Tap on, tap off"]]],
 		["lean_toggle", "Lean buttons", [[true, "Tap on, tap off"], [false, "Hold to lean"]]],
@@ -165,7 +168,14 @@ func _build_loadout(rows: VBoxContainer) -> void:
 			if slot != "weapon" and WeaponData.is_build(Settings.loadout):
 				# a finished build: each of its own parts is either on the rifle or off it
 				var bit: int = WeaponData.PART_BITS.get(slot, 0)
-				if bit:
+				if slot == "optic":
+					# his scope, the reflex sight, or neither
+					var states := [0, WeaponData.REFLEX_SWAP, bit]
+					var parts := int(Settings.loadout["parts"])
+					var now := parts & (WeaponData.REFLEX_SWAP | bit)
+					var next: int = states[posmod(maxi(states.find(now), 0) + direction, states.size())]
+					Settings.set_loadout("parts", (parts & ~(WeaponData.REFLEX_SWAP | bit)) | next)
+				elif bit:
 					Settings.set_loadout("parts", int(Settings.loadout["parts"]) ^ bit)
 			else:
 				var total: = WeaponData.count(slot)

@@ -38,20 +38,20 @@ const WEAPONS: Array = [
 		"ergonomics": 58, "weight": 3.5, "reload": 2.35, "reload_empty": 3.05,
 		"model": "friend_416",
 		# per slot: [as built, taken off]. Its own parts can be removed, not swapped.
-		"build": { "optic": [3, 0], "muzzle": [2, 0], "grip": [1, 0], "stock": [0, 1], "magazine": [0], "laser": [0] },
-		"labels": { "optic": ["ACOG 4x", "Removed: iron sights"], "muzzle": ["Suppressor", "Removed: flash hider"],
+		"build": { "optic": [3, 0, 5], "muzzle": [2, 0], "grip": [1, 0], "stock": [0, 1], "magazine": [0], "laser": [0] },
+		"labels": { "optic": ["ACOG 4x", "Removed: iron sights", "Reflex (4 reticles)"], "muzzle": ["Suppressor", "Removed: flash hider"],
 				"grip": ["B-25 tilted grip", "Removed"], "stock": ["Fitted", "Removed"],
 				"magazine": ["30-round"], "laser": ["No laser"] },
 	},
 	]
 
-const OPTICS: Array = ["Iron sights", "Red dot", "Holographic", "4x prism", "1-6x variable", "Open red dot"]
+const OPTICS: Array = ["Iron sights", "Red dot", "Holographic", "4x prism", "1-6x variable", "Reflex (4 reticles)"]
 const MUZZLES: Array = ["Flash hider", "Compensator", "Suppressor"]
 const GRIPS: Array = ["No foregrip", "Vertical grip", "Angled grip"]
 const STOCKS: Array = ["Standard stock", "Heavy stock", "Light stock"]
-const MAGAZINES: Array = ["30-round", "40-round", "60-round drum"]
+const MAGAZINES: Array = ["30-round", "40-round", "60-round drum", "30-round see-through"]
 const LASERS: Array = ["No laser", "Laser module"]
-const CAPACITY: Array = [30, 40, 60]
+const CAPACITY: Array = [30, 40, 60, 30]
 
 const SLOTS: Array = ["weapon", "optic", "muzzle", "grip", "stock", "magazine", "laser"]
 const SLOT_TITLES: Dictionary = { "weapon": "Rifle", "optic": "Sight", "muzzle": "Muzzle", "grip": "Foregrip",
@@ -64,6 +64,7 @@ const PRISM: = 3
 const VARIABLE: = 4
 const REFLEX: = 5
 const SUPPRESSOR: = 2
+const CLEAR_MAG: = 3
 
 
 static func options(slot: String) -> Array:
@@ -94,13 +95,14 @@ static func label(slot: String, index: int) -> String:
 
 # loadout["parts"]: which of a finished build's own parts have been taken off
 const PART_BITS: Dictionary = { "optic": 1, "muzzle": 2, "grip": 4, "stock": 8 }
+const REFLEX_SWAP: = 16   # the build's scope swapped for the reflex sight
 
 
 static func clean(loadout: Dictionary) -> Dictionary:
 	var out: = { }
 	for slot in SLOTS:
 		out[slot] = clampi(int(loadout.get(slot, 0)), 0, count(slot) - 1)
-	out["parts"] = clampi(int(loadout.get("parts", 0)), 0, 15)
+	out["parts"] = clampi(int(loadout.get("parts", 0)), 0, 31)
 	return out
 
 
@@ -112,12 +114,21 @@ static func removed(loadout: Dictionary, slot: String) -> bool:
 	return int(loadout.get("parts", 0)) & int(PART_BITS.get(slot, 0)) != 0
 
 
+# which of a build's choices for this slot is on: as built, taken off, or swapped
+static func _choice(loadout: Dictionary, slot: String, total: int) -> int:
+	if total > 1 and removed(loadout, slot):
+		return 1
+	if total > 2 and slot == "optic" and int(loadout.get("parts", 0)) & REFLEX_SWAP:
+		return 2
+	return 0
+
+
 # what is actually on the rifle: a finished build has its own parts, each on or off
 static func fitted(loadout: Dictionary) -> Dictionary:
 	var out: = clean(loadout)
 	var build: Dictionary = WEAPONS[out["weapon"]].get("build", { })
 	for slot in build:
-		out[slot] = build[slot][1 if build[slot].size() > 1 and removed(out, slot) else 0]
+		out[slot] = build[slot][_choice(out, slot, build[slot].size())]
 	return out
 
 
@@ -127,7 +138,7 @@ static func shown(loadout: Dictionary, slot: String) -> String:
 	var weapon: Dictionary = WEAPONS[l["weapon"]]
 	if slot != "weapon" and weapon.has("labels"):
 		var words: Array = weapon["labels"][slot]
-		return words[1 if words.size() > 1 and removed(l, slot) else 0]
+		return words[_choice(l, slot, words.size())]
 	return label(slot, l[slot])
 
 
@@ -147,15 +158,15 @@ static func stats(loadout: Dictionary) -> Dictionary:
 		s["ergonomics"] += 12
 		s["weight"] -= 0.35
 		stock = 0
-	s["climb"] *= [1.0, 0.87, 0.84][muzzle] * [1.0, 0.93, 0.96][grip] * [1.0, 0.91, 1.07][stock] * [1.0, 0.98, 0.95][mag]
+	s["climb"] *= [1.0, 0.87, 0.84][muzzle] * [1.0, 0.93, 0.96][grip] * [1.0, 0.91, 1.07][stock] * [1.0, 0.98, 0.95, 1.0][mag]
 	s["side"] *= [1.0, 0.9, 0.88][muzzle] * [1.0, 0.84, 0.95][grip]
 	s["drift"] *= [1.0, 0.6, 0.8][muzzle]
 	s["kick"] *= [1.0, 0.95, 0.85][muzzle] * [1.0, 0.82, 1.15][stock]
 	s["flip"] *= [1.0, 0.8, 0.82][muzzle] * [1.0, 0.9, 1.08][stock]
-	var ergo: int = s["ergonomics"] + [0, -1, -2, -6, -9, -1][optic] + [0, -2, -11][muzzle] + [0, 3, 10][grip] + [0, -6, 9][stock] + [0, -3, -13][mag] - laser
+	var ergo: int = s["ergonomics"] + [0, -1, -2, -6, -9, -1][optic] + [0, -2, -11][muzzle] + [0, 3, 10][grip] + [0, -6, 9][stock] + [0, -3, -13, 0][mag] - laser
 
 	s["ergonomics"] = clampi(ergo, 10, 95)
-	s["weight"] += [0.0, 0.1, 0.35, 0.45, 0.65, 0.12][optic] + [0.0, 0.05, 0.5][muzzle] + [0.0, 0.12, 0.08][grip] + [0.0, 0.3, -0.15][stock] + [0.0, 0.14, 0.75][mag] + 0.12 * laser
+	s["weight"] += [0.0, 0.1, 0.35, 0.45, 0.65, 0.12][optic] + [0.0, 0.05, 0.5][muzzle] + [0.0, 0.12, 0.08][grip] + [0.0, 0.3, -0.15][stock] + [0.0, 0.14, 0.75, 0.0][mag] + 0.12 * laser
 
 	s["ads_time"] = 0.4 - s["ergonomics"] * 0.0026
 	s["suppressed"] = muzzle == SUPPRESSOR
@@ -165,7 +176,7 @@ static func stats(loadout: Dictionary) -> Dictionary:
 	s["grip_fitted"] = grip
 	s["stock_fitted"] = l["stock"]
 	s["mag"] = CAPACITY[mag]
-	s["reload"] *= [1.0, 1.05, 1.22][mag]
-	s["reload_empty"] *= [1.0, 1.04, 1.18][mag]
+	s["reload"] *= [1.0, 1.05, 1.22, 1.0][mag]
+	s["reload_empty"] *= [1.0, 1.04, 1.18, 1.0][mag]
 	s["laser"] = laser == 1
 	return s

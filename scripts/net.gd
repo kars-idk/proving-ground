@@ -239,7 +239,7 @@ func _clean_info(info: Dictionary) -> Dictionary:
 	var given = info.get("loadout", {})
 	if given is Dictionary:
 		for key in ["weapon", "optic", "muzzle", "grip", "stock", "magazine", "laser", "parts"]:
-			loadout[key] = clampi(int(given.get(key, 0)), 0, 15)
+			loadout[key] = clampi(int(given.get(key, 0)), 0, 31)
 	return {"loadout": loadout}
 
 

@@ -39,12 +39,20 @@ void fragment() {
 	c = mix(c, patch_c, step(0.66, noise(rest * 25.0 + 2.9)));
 	float weave = 0.9 + 0.2 * noise(rest * 260.0);
 	float rough = 0.95;
-	bool hand = abs(rest.x) > 0.71 && rest.y > 1.3;
+	bool hand = abs(rest.x) > 0.66 && rest.y > 1.3;
 	if (rest.y < 0.17) {
 		c = vec3(0.045, 0.035, 0.025);
 		rough = 0.7;
 	} else if (hand) {
-		c = vec3(0.07, 0.06, 0.045);
+		// gloves in the colours of SpacetrekPMC's: sand gauntlet, strap, brown palm and pads
+		float along = abs(rest.x);
+		c = along < 0.725 ? vec3(0.45, 0.37, 0.24) : vec3(0.22, 0.145, 0.072);
+		if (along > 0.695 && along < 0.712) {
+			c = vec3(0.09, 0.056, 0.026);
+		}
+		if (along > 0.765 && along < 0.795) {
+			c = vec3(0.11, 0.07, 0.032);
+		}
 		rough = 0.8;
 	} else if (rest.y > 1.52) {
 		c = vec3(0.035, 0.037, 0.033);

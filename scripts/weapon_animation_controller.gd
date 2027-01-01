@@ -32,6 +32,10 @@ var _dot: ShaderMaterial
 var _lens: MeshInstance3D
 var _kick := Vector3.ZERO
 var zoom: float = 1.0
+# how the rifle is held at the hip so that a see-through magazine is on screen
+const SHOW_POS := Vector3(-0.028, 0.078, -0.062)
+const SHOW_ROT := Vector3(0.095, 0.23, 0.52)
+var _show := 0.0
 var _view_local := Basis.IDENTITY
 
 
@@ -127,7 +131,12 @@ func update(delta: float, weapon: Weapon, body: PlayerBody, aiming: float, turn_
 	_aim_local = base.basis * Basis.from_euler(steady + _kick * gain)
 	var recoil_basis: = Basis.from_euler(turn)
 	var about_shoulder: = Transform3D(recoil_basis, SHOULDER - recoil_basis * SHOULDER)
-	rig.transform = base * about_shoulder * Transform3D(Basis.IDENTITY, recoil.offset)
+	# only the drawn rifle is canted; shots and sights use `base`, so aim is not affected
+	var wanted: bool = rig.rounds != null and Settings.values["show_mag"] and weapon.action == Weapon.Action.READY
+	_show = move_toward(_show, 1.0 if wanted else 0.0, delta * 3.5)
+	var tilted := smoothstep(0.0, 1.0, _show) * (1.0 - aim) * (1.0 - sprint) * (1.0 - tucked)
+	var drawn := Transform3D(Basis.from_euler(rot + SHOW_ROT * tilted), pos + SHOW_POS * tilted)
+	rig.transform = drawn * about_shoulder * Transform3D(Basis.IDENTITY, recoil.offset)
 	_animate_parts(delta, weapon, trigger_held, pose)
 	_update_dot()
 
@@ -197,6 +206,10 @@ func _animate_parts(delta: float, weapon: Weapon, trigger_held: bool, pose: Arra
 	rig.bolt.position = Vector3(0, 0, travel)
 	rig.handle.position = Vector3(0, 0, pose[5])
 	rig.magazine.position = pose[2]
+	if rig.rounds:
+		# the fresh magazine is already full while it is still on its way in
+		var swapped := weapon.action == Weapon.Action.RELOAD and weapon.progress() >= (0.33 if weapon.empty_reload else 0.42)
+		rig.rounds.feed(int(weapon.stats["mag"]) if swapped else weapon.magazine, delta)
 	rig.support.position = pose[3]
 	rig.trigger.position = Vector3(0, 0, 0.0035 * _trigger + 0.001 * _click)
 
@@ -229,6 +242,9 @@ render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 uniform vec3 aim = vec3(0.0, 0.0, -1.0);
 uniform float clip_scale = 1.0;
 uniform float holo = 0.0;
+// the reflex sight's pattern: -1 none, 0 dot, 1 cross, 2 circle and dot, 3 circle and cross
+uniform int pattern = -1;
+uniform vec3 tint = vec3(3.0, 0.08, 0.04);
 void vertex() { Z_CLIP_SCALE = clip_scale; }
 void fragment() {
 	vec3 off = normalize(VERTEX) - aim;
@@ -243,8 +259,23 @@ void fragment() {
 	if (abs(off.x) < 0.0007 && off.y < -0.0105 && off.y > -0.0142) {
 		ring = 1.0;
 	}
-	float lit = clamp(core + ring * holo + exp(-d * 650.0) * 0.45, 0.0, 1.0);
-	ALBEDO = mix(vec3(0.45, 0.55, 0.6), vec3(3.0, 0.08, 0.04), lit);
+	float marks = ring * holo;
+	if (pattern >= 0) {
+		float fine = pattern == 0 ? 0.0021 : 0.0012;
+		core = 1.0 - smoothstep(fine - soft, fine + soft, d);
+		bool circle = pattern >= 2;
+		bool arms = pattern == 1 || pattern == 3;
+		marks = 0.0;
+		if (circle) {
+			marks += 1.0 - smoothstep(0.0006 - soft, 0.0006 + soft, abs(d - 0.0125));
+		}
+		float reach = max(abs(off.x), abs(off.y));
+		if (arms && reach > 0.0035 && reach < (circle ? 0.0125 : 0.015)) {
+			marks += 1.0 - smoothstep(0.0006 - soft, 0.0006 + soft, min(abs(off.x), abs(off.y)));
+		}
+	}
+	float lit = clamp(core + marks + exp(-d * 650.0) * 0.45, 0.0, 1.0);
+	ALBEDO = mix(vec3(0.45, 0.55, 0.6), tint, lit);
 	ALPHA = clamp(lit + 0.05, 0.0, 1.0);
 }"""
 		_dot = ShaderMaterial.new()
@@ -252,6 +283,10 @@ void fragment() {
 		_dot.set_shader_parameter("clip_scale", MaterialLibrary.VIEW_Z_CLIP)
 	_lens.material_override = _dot
 	_dot.set_shader_parameter("holo", 1.0 if rig.optic == WeaponData.HOLO else 0.0)
+	var reflex: bool = rig.optic == WeaponData.REFLEX
+	var green: bool = reflex and Settings.values["reflex_colour"] == "green"
+	_dot.set_shader_parameter("pattern", int(Settings.num("reflex_reticle")) if reflex else -1)
+	_dot.set_shader_parameter("tint", Vector3(0.05, 2.4, 0.2) if green else Vector3(3.0, 0.08, 0.04))
 	var eye: Basis = get_parent().global_transform.basis.orthonormalized()
 	_dot.set_shader_parameter("aim", eye.inverse() * -sight_basis().z)
 

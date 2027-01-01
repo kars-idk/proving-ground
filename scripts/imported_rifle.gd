@@ -14,8 +14,17 @@ const BARREL_END := -0.355
 const FRONT_HINGE := Vector3(0.0, 0.041, -0.267)
 const REAR_HINGE := Vector3(0.0, 0.041, 0.066)
 const IRON_LINE := 0.0645
+const RAIL_TOP := 0.034
+
+# where his cartridges lie in the magazine, top first: [y, z, angle] (tools/export_rifle.py)
+const ROUND_SLOTS := [
+	[-0.0508, -0.0460, 0.0451], [-0.0620, -0.0465, 0.0702], [-0.0731, -0.0472, 0.0951], [-0.0841, -0.0481, 0.1200],
+	[-0.0949, -0.0493, 0.1447], [-0.1056, -0.0508, 0.1693], [-0.1162, -0.0525, 0.1936], [-0.1268, -0.0545, 0.2177],
+	[-0.1372, -0.0567, 0.2416], [-0.1475, -0.0592, 0.2652], [-0.1577, -0.0619, 0.2885], [-0.1679, -0.0649, 0.3114],
+]
 
 static var _materials: Dictionary = { }
+static var _rounds: Dictionary = { }
 
 
 static func build(stats: Dictionary, lib: MaterialLibrary, world: bool) -> GunRig:
@@ -35,9 +44,18 @@ static func build(stats: Dictionary, lib: MaterialLibrary, world: bool) -> GunRi
 	rig.body = _part(rig, "body", meshes["body"], world)
 	rig.bolt = _part(rig, "bolt", null, world)
 	rig.magazine = _part(rig, "magazine", meshes["magazine"], world)
+	var cartridge := "world" if world else "view"
+	if not _rounds.has(cartridge):
+		var mesh: Mesh = meshes["round"].duplicate()
+		for i in mesh.get_surface_count():
+			mesh.surface_set_material(i, _material(mesh.surface_get_material(i).resource_name, world))
+		_rounds[cartridge] = mesh
+	rig.rounds = MagRounds.create(ROUND_SLOTS, _rounds[cartridge], 30, 0.0052, lib, world)
+	rig.magazine.add_child(rig.rounds)
 	rig.handle = _part(rig, "handle", meshes["handle"], world)
 	rig.trigger = _part(rig, "trigger", meshes["trigger"], world)
-	for extra in [["optic", scoped], ["muzzle", suppressed], ["grip", gripped], ["stock", stocked]]:
+	var reflex: bool = stats["optic"] == WeaponData.REFLEX
+	for extra in [["optic", scoped and not reflex], ["muzzle", suppressed], ["grip", gripped], ["stock", stocked]]:
 		if extra[1]:
 			_part(rig, extra[0], meshes[extra[0]], world, rig.body)
 
@@ -75,7 +93,12 @@ static func build(stats: Dictionary, lib: MaterialLibrary, world: bool) -> GunRi
 			GunModels._left_hand(hand, 0)
 	rig.support = GunModels._part(rig, hand, lib, "support", world)
 
-	if scoped:
+	if reflex:  # the reflex sight clamped on his top rail in place of the ACOG
+		var sight := MeshKit.new()
+		sight.wear = 0.085
+		GunModels._reflex(rig, sight, RAIL_TOP)
+		GunModels._part(rig, sight, lib, "reflex", world)
+	elif scoped:
 		# the ACOG: the picture sits just inside the eyepiece, in place of the removed glass
 		rig.axis_y = 0.064
 		rig.lens_center = Vector3(0.0, 0.064, 0.0785)
