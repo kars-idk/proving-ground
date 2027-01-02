@@ -2,6 +2,7 @@ extends SceneTree
 var m
 var G
 func boot():
+	Engine.set_meta("no_intro", true)
 	RenderingServer.render_loop_enabled = false
 	DirAccess.remove_absolute("user://settings.cfg")
 	m = load("res://main.tscn").instantiate()

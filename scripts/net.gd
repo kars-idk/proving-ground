@@ -6,25 +6,31 @@ extends Node
 # Messages starting s_ go to the server, c_ go to players.
 
 const PORT := 24567
-const MAX_PER_ROOM := 8
+const MAX_PER_ROOM := 4     # one for each side of the map
+const SHIELD_MS := 5000     # spawn protection; firing ends it early
+# the four sides of the map: north, south, east, west. Any two are more than 50 m apart.
+const SPAWNS := [Vector3(-14, 40.1, 38), Vector3(14, 40.1, -38), Vector3(30, 40.1, 12), Vector3(-30, 40.1, -12),
+		Vector3(29, 40.1, 37), Vector3(-29, 40.1, -37), Vector3(29, 40.1, -37), Vector3(-29, 40.1, 37)]
+const APART := 50.0
 const MAX_ROOMS := 20
 const RESPAWN_SECONDS := 3.0
 # loaded only when used: the dedicated server copies this file alone
 const RELAY := "res://scripts/relay_peer.gd"
 
-const ZONE_DAMAGE := {"head": 4.0, "torso": 1.0, "pelvis": 0.9, "arm": 0.6, "leg": 0.65}
+const ZONE_DAMAGE := {"head": 4.0, "neck": 2.4, "torso": 1.0, "pelvis": 0.9, "arm": 0.6, "leg": 0.65}
 
-signal joined(players: Dictionary, room: String)
+signal joined(players: Dictionary, room: String, slot: int, spot: int)
 signal room_ready(code: String)
 signal failed(message: String)
 signal closed(message: String)
 signal player_added(id: int, info: Dictionary)
 signal player_removed(id: int)
-signal moved(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float)
+signal moved(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float, light: bool)
 signal shot_heard(id: int, at: Vector3, sound: String)
 signal damaged(target: int, attacker: int, zone: String, point: Vector3, direction: Vector3, hp: int)
 signal killed(victim: int, killer: int, zone: String)
-signal respawned(id: int)
+signal respawned(id: int, spot: int)
+signal shielded(id: int, on: bool)
 signal board(scores: Dictionary, seconds_left: int, limit: int, one_shot: bool)
 signal match_over(top: int)
 
@@ -222,16 +228,74 @@ func s_join(room: String, info: Dictionary, rules: Dictionary) -> void:
 		c_refused.rpc_id(id, "That room is full")
 		return
 	var clean := _clean_info(info)
+	var taken := []
+	for other in r["players"]:
+		taken.append(int(r["players"][other]["info"]["slot"]))
+	var slot := 0
+	while slot in taken:
+		slot += 1
+	clean["slot"] = slot
+	var spot := _spot(r, id, slot)
 	var others := {}
 	for other in r["players"]:
 		others[other] = r["players"][other]["info"]
 		c_added.rpc_id(other, id, clean)
-	r["players"][id] = {"info": clean, "hp": 100, "alive": true, "at": Vector3.ZERO, "last_hit": 0, "back_at": 0}
+	r["players"][id] = {"info": clean, "hp": 100, "alive": true, "at": SPAWNS[spot], "back_at": 0,
+			"shield": Time.get_ticks_msec() + SHIELD_MS, "tokens": 8.0, "last_hit": 0}
 	_room_of[id] = code
-	c_joined.rpc_id(id, others, code)
+	c_joined.rpc_id(id, others, code, slot, spot)
+	for other in r["players"]:
+		if other != id:
+			c_shield.rpc_id(other, id, true)
+			if int(r["players"][other]["shield"]) > Time.get_ticks_msec():
+				c_shield.rpc_id(id, other, true)
+	c_shield.rpc_id(id, id, true)
 	_send_board(code)
 	if verbose:
 		print("player %d joined room %s (%d in it)" % [id, code, r["players"].size()])
+
+
+# Where to put somebody: their own side, unless an enemy is standing near it, then the
+# side that is furthest from every enemy.
+func _spot(r: Dictionary, id: int, slot: int) -> int:
+	# the first four are the sides of the map; the corners are the fallback
+	var best := slot % 4
+	var best_gap := _gap(r, id, SPAWNS[best])
+	if best_gap >= APART:
+		return best
+	for i in SPAWNS.size():
+		var gap := _gap(r, id, SPAWNS[i])
+		if gap > best_gap + 0.5:
+			best = i
+			best_gap = gap
+	return best
+
+
+func _gap(r: Dictionary, id: int, at: Vector3) -> float:
+	var nearest := INF
+	for other in r["players"]:
+		if other != id and r["players"][other]["alive"]:
+			nearest = minf(nearest, at.distance_to(r["players"][other]["at"]))
+	return nearest
+
+
+func _revive(code: String, id: int) -> void:
+	var r: Dictionary = _rooms[code]
+	var who: Dictionary = r["players"][id]
+	var spot := _spot(r, id, int(who["info"]["slot"]))
+	who["alive"] = true
+	who["hp"] = 100
+	who["at"] = SPAWNS[spot]
+	who["shield"] = Time.get_ticks_msec() + SHIELD_MS
+	for other in r["players"]:
+		c_respawned.rpc_id(other, id, spot)
+		c_shield.rpc_id(other, id, true)
+
+
+func _unshield(r: Dictionary, id: int) -> void:
+	r["players"][id]["shield"] = 0
+	for other in r["players"]:
+		c_shield.rpc_id(other, id, false)
 
 
 func _clean_info(info: Dictionary) -> Dictionary:
@@ -271,14 +335,15 @@ func _mine() -> Array:
 
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
-func s_state(at: Vector3, yaw: float, pitch: float, stance: int, lean: float) -> void:
+func s_state(at: Vector3, yaw: float, pitch: float, stance: int, lean: float, light: bool) -> void:
 	var me := _mine()
-	if me.is_empty() or not at.is_finite():
+	# a dead player's late messages must not move them back from their new spawn
+	if me.is_empty() or not at.is_finite() or not me[2]["alive"]:
 		return
 	me[2]["at"] = at
 	for other in me[1]["players"]:
 		if other != me[0]:
-			c_state.rpc_id(other, me[0], at, yaw, pitch, clampi(stance, 0, 2), clampf(lean, -1.0, 1.0))
+			c_state.rpc_id(other, me[0], at, yaw, pitch, clampi(stance, 0, 2), clampf(lean, -1.0, 1.0), light)
 
 
 @rpc("any_peer", "call_local", "unreliable")
@@ -286,6 +351,8 @@ func s_fire(at: Vector3, sound: String) -> void:
 	var me := _mine()
 	if me.is_empty() or not at.is_finite():
 		return
+	if int(me[2]["shield"]) > 0:
+		_unshield(me[1], me[0])
 	for other in me[1]["players"]:
 		if other != me[0]:
 			c_fire.rpc_id(other, me[0], at, sound.left(16))
@@ -302,10 +369,14 @@ func s_hit(target: int, zone: String, point: Vector3, direction: Vector3, damage
 		return
 	var victim: Dictionary = r["players"][target]
 	var now := Time.get_ticks_msec()
-	# no faster than any rifle here can fire, and no hits from across the map
-	if not victim["alive"] or now - int(shooter["last_hit"]) < 40 or shooter["at"].distance_to(victim["at"]) > 250.0:
-		return
+	# no faster than any rifle here can fire, counted loosely: over the internet several
+	# honest hits can arrive in the same instant
+	shooter["tokens"] = minf(8.0, float(shooter["tokens"]) + (now - int(shooter["last_hit"])) * 0.018)
 	shooter["last_hit"] = now
+	if not victim["alive"] or int(victim["shield"]) > now or float(shooter["tokens"]) < 1.0 \
+			or shooter["at"].distance_to(victim["at"]) > 250.0:
+		return
+	shooter["tokens"] = float(shooter["tokens"]) - 1.0
 	var dealt := 1000.0 if r["one_shot"] else clampf(damage, 0.0, 130.0) * float(ZONE_DAMAGE[zone])
 	victim["hp"] = maxi(0, int(victim["hp"]) - int(round(dealt)))
 	for p in r["players"]:
@@ -340,8 +411,9 @@ func _finish(code: String) -> void:
 	r["scores"] = {}
 	r["ends"] = Time.get_ticks_msec() + int(r["minutes"]) * 60000
 	for p in r["players"]:
-		r["players"][p]["hp"] = 100
-		r["players"][p]["alive"] = true
+		r["players"][p]["alive"] = false
+	for p in r["players"]:
+		_revive(code, p)
 
 
 func _process(delta: float) -> void:
@@ -361,10 +433,9 @@ func _process(delta: float) -> void:
 		for p in r["players"]:
 			var who: Dictionary = r["players"][p]
 			if not who["alive"] and now >= int(who["back_at"]):
-				who["alive"] = true
-				who["hp"] = 100
-				for other in r["players"]:
-					c_respawned.rpc_id(other, p)
+				_revive(code, p)
+			elif int(who["shield"]) > 0 and now >= int(who["shield"]):
+				_unshield(r, p)
 		if second:
 			if now >= int(r["ends"]):
 				_finish(code)
@@ -374,11 +445,11 @@ func _process(delta: float) -> void:
 # ---------------------------------------------------------------- player side
 
 @rpc("any_peer", "call_local", "reliable")
-func c_joined(players: Dictionary, room: String) -> void:
+func c_joined(players: Dictionary, room: String, slot: int, spot: int) -> void:
 	if _from_server():
 		online = true
 		_trying_until = 0.0
-		joined.emit(players, room)
+		joined.emit(players, room, slot, spot)
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -401,9 +472,9 @@ func c_removed(id: int) -> void:
 
 
 @rpc("any_peer", "call_local", "unreliable_ordered")
-func c_state(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float) -> void:
+func c_state(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float, light: bool) -> void:
 	if _from_server() and online:
-		moved.emit(id, at, yaw, pitch, stance, lean)
+		moved.emit(id, at, yaw, pitch, stance, lean, light)
 
 
 @rpc("any_peer", "call_local", "unreliable")
@@ -425,9 +496,15 @@ func c_killed(victim: int, killer: int, zone: String) -> void:
 
 
 @rpc("any_peer", "call_local", "reliable")
-func c_respawned(id: int) -> void:
+func c_respawned(id: int, spot: int) -> void:
 	if _from_server() and online:
-		respawned.emit(id)
+		respawned.emit(id, clampi(spot, 0, SPAWNS.size() - 1))
+
+
+@rpc("any_peer", "call_local", "reliable")
+func c_shield(id: int, on: bool) -> void:
+	if _from_server() and online:
+		shielded.emit(id, on)
 
 
 @rpc("any_peer", "call_local", "reliable")

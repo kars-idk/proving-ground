@@ -7,7 +7,7 @@ signal edit_hud_requested
 signal reset_requested
 signal map_requested
 
-const TABS: Array = ["LOADOUT", "CONTROLS", "RECOIL & BALLISTICS", "GRAPHICS & SOUND"]
+const TABS: Array = ["LOADOUT", "CONTROLS", "RECOIL & BALLISTICS", "GRAPHICS & SOUND", "KEYS"]
 const OFF_ON: Array = [[false, "Off"], [true, "On"]]
 
 
@@ -23,7 +23,12 @@ const PAGES: Array = [
 		["gyro_invert_y", "Flip gyro up/down", OFF_ON],
 		["ads_toggle", "Aim button", [[true, "Tap on, tap off"], [false, "Hold to aim"]]],
 		["ads_look", "Look around with the aim button finger", OFF_ON],
-		["show_mag", "Tilt the rifle to show a see-through mag", OFF_ON],
+		["mag_tilt", "Tilt the rifle to show a see-through mag", OFF_ON],
+		["point_toggle", "Point aim button", [[true, "Tap on, tap off"], [false, "Hold"]]],
+		["peek_keep", "Free peek stays when you let go", OFF_ON],
+		["sprint_cancels", "Sprinting ends peeking and crouching", OFF_ON],
+		["auto_breath", "Hold breath by itself when aiming", OFF_ON],
+		["mouse_sens", "Mouse sensitivity", 0.2, 4.0, 0.1, "x"],
 		["reflex_reticle", "Reflex sight reticle", [[0, "Dot"], [1, "Cross"], [2, "Circle and dot"], [3, "Circle and cross"]]],
 		["reflex_colour", "Reflex sight colour", [["red", "Red"], ["green", "Green"]]],
 		["fire_look", "Look around with the fire button finger", OFF_ON],
@@ -44,7 +49,7 @@ const PAGES: Array = [
 		["show_paths", "Show bullet paths (debug)", OFF_ON],
 	],
 	[
-		["quality", "Graphics quality", [[0, "Low"], [1, "Medium"], [2, "High"]]],
+		["quality", "Graphics quality", [[3, "Potato (fastest)"], [0, "Low"], [1, "Medium"], [2, "High"]]],
 		["fps_cap", "Frame rate limit", [[0, "Match screen"], [30, "30"], [45, "45"], [60, "60"], [90, "90"]]],
 		["auto_scale", "Lower resolution if it lags", OFF_ON],
 		["show_fps", "Show frame rate", OFF_ON],
@@ -52,7 +57,9 @@ const PAGES: Array = [
 		["hit_markers", "Hit markers", OFF_ON],
 		["blood", "Blood on hits", OFF_ON],
 		["volume", "Volume", 0.0, 1.0, 0.1, "%"],
+		["fullscreen", "Full screen (computer, also F11)", OFF_ON],
 	],
+	[],
 	]
 
 var _tab_buttons: Array[Button] = []
@@ -60,6 +67,10 @@ var _pages: Array[Control] = []
 var _refreshers: Array[Callable] = []
 var _resume: Button
 var _stats: Label
+var _place_label: Label
+var _map_button: Button
+var _waiting: = ""            # the action waiting for a new key
+var _waiting_button: Button
 
 
 func _ready() -> void:
@@ -78,11 +89,12 @@ func _ready() -> void:
 	for side in ["margin_top", "margin_bottom"]:
 		margin.add_theme_constant_override(side, 36)
 	add_child(margin)
+	_place_label = _label("Kiki's Stables  ·  training ground", 24, Color(0.62, 0.64, 0.62))
 	var column: = VBoxContainer.new()
 	column.add_theme_constant_override("separation", 14)
 	margin.add_child(column)
-	column.add_child(_label("PROVING GROUND", 56, Color(0.95, 0.93, 0.86)))
-	column.add_child(_label("AR rifle training range", 24, Color(0.62, 0.64, 0.62)))
+	column.add_child(_label("KIKI'S TRAIL", 56, Color(0.95, 0.93, 0.86)))
+	column.add_child(_place_label)
 
 	var tabs: = HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 10)
@@ -94,6 +106,8 @@ func _ready() -> void:
 		button.pressed.connect(_show_page.bind(i))
 		tabs.add_child(button)
 		_tab_buttons.append(button)
+		# key choosing only makes sense on a computer
+		button.visible = TABS[i] != "KEYS" or Settings.pc
 
 	var body: = PanelContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -108,6 +122,8 @@ func _ready() -> void:
 		scroll.add_child(rows)
 		if i == 0:
 			_build_loadout(rows)
+		elif TABS[i] == "KEYS":
+			_build_keys(rows)
 		else:
 			for spec in PAGES[i]:
 				_option_row(rows, spec)
@@ -122,9 +138,11 @@ func _ready() -> void:
 	var edit: = _button("MOVE BUTTONS", 280)
 	edit.pressed.connect(func(): edit_hud_requested.emit())
 	footer.add_child(edit)
+	edit.visible = not Settings.pc
 	var reset: = _button("RESET TARGETS", 280)
 	reset.pressed.connect(func(): reset_requested.emit())
-	var map_button: = _button("TDM MAP", 220)
+	var map_button: = _button("KIKI'S WORLD", 260)
+	_map_button = map_button
 	map_button.pressed.connect(func(): map_requested.emit())
 	footer.add_child(reset)
 	footer.add_child(map_button)
@@ -141,6 +159,60 @@ func _ready() -> void:
 	footer.add_child(quit)
 	_show_page(0)
 	refresh()
+
+
+# which place the player is in, for the heading and the button that changes it
+func set_place(arena: bool) -> void:
+	_place_label.text = "Kiki's World  ·  team deathmatch" if arena else "Kiki's Stables  ·  training ground"
+	_map_button.text = "KIKI'S STABLES" if arena else "KIKI'S WORLD"
+
+
+func _build_keys(rows: VBoxContainer) -> void:
+	rows.add_child(_label("Click a key, then press the new key or mouse button. Esc cancels.", 26, Color(0.82, 0.8, 0.7)))
+	for entry in PcInput.ACTIONS:
+		var action: String = entry[0]
+		var row: = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var words: = _label(entry[1], 28, Color(0.86, 0.87, 0.85))
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(words)
+		var button: = _button("", 420)
+		button.pressed.connect(func():
+			_waiting = action
+			_waiting_button = button
+			button.text = "Press a key...")
+		row.add_child(button)
+		rows.add_child(row)
+		_refreshers.append(func(): button.text = PcInput.name_of(Settings.binds[action]))
+	var reset: = _button("RESET ALL KEYS", 360)
+	reset.pressed.connect(func():
+		Settings.binds = PcInput.default_binds()
+		Settings.mark_dirty()
+		refresh())
+	rows.add_child(reset)
+
+
+func _input(event: InputEvent) -> void:
+	if _waiting == "" or not visible:
+		return
+	var key: bool = event is InputEventKey and event.pressed and not event.echo
+	var click: bool = event is InputEventMouseButton and event.pressed
+	if not key and not click:
+		return
+	get_viewport().set_input_as_handled()
+	if not (key and event.keycode == KEY_ESCAPE):
+		bind(_waiting, PcInput.code_of(event))
+	_waiting = ""
+	refresh()
+
+
+# one key does one thing: whatever had it before is left without a key
+func bind(action: String, code: String) -> void:
+	for other in Settings.binds:
+		if other != action and Settings.binds[other] == code and not (other in PcInput.SHARED and action in PcInput.SHARED):
+			Settings.binds[other] = ""
+	Settings.binds[action] = code
+	Settings.mark_dirty()
 
 
 func set_started() -> void:
@@ -173,12 +245,26 @@ func _build_loadout(rows: VBoxContainer) -> void:
 				# a finished build: each of its own parts is either on the rifle or off it
 				var bit: int = WeaponData.PART_BITS.get(slot, 0)
 				if slot == "optic":
-					# his scope, the reflex sight, or neither
-					var states := [0, WeaponData.REFLEX_SWAP, bit]
+					# his scope, then every other sight clamped on the rail, then none (irons)
+					var states := ["built"]
+					for i in range(1, WeaponData.OPTICS.size()):
+						if i != WeaponData.PRISM:
+							states.append(i)
+					states.append("off")
 					var parts := int(Settings.loadout["parts"])
-					var now := parts & (WeaponData.REFLEX_SWAP | bit)
-					var next: int = states[posmod(maxi(states.find(now), 0) + direction, states.size())]
-					Settings.set_loadout("parts", (parts & ~(WeaponData.REFLEX_SWAP | bit)) | next)
+					var now: Variant = "built"
+					if parts & bit:
+						now = "off"
+					elif parts & WeaponData.REFLEX_SWAP:
+						now = WeaponData.swapped_sight(Settings.loadout)
+					var next: Variant = states[posmod(maxi(states.find(now), 0) + direction, states.size())]
+					parts &= ~(WeaponData.REFLEX_SWAP | bit)
+					if next is int:
+						Settings.set_loadout("optic", next)
+						parts |= WeaponData.REFLEX_SWAP
+					elif next == "off":
+						parts |= bit
+					Settings.set_loadout("parts", parts)
 				elif bit:
 					Settings.set_loadout("parts", int(Settings.loadout["parts"]) ^ bit)
 			else:
@@ -195,7 +281,7 @@ func _build_loadout(rows: VBoxContainer) -> void:
 
 func _refresh_stats() -> void:
 	var s: = WeaponData.stats(Settings.loadout)
-	var zero: = 100 if int(s["optic"]) in [WeaponData.PRISM, WeaponData.VARIABLE] else 50
+	var zero: = 100 if WeaponData.SCOPES.has(int(s["optic"])) else 50
 	_stats.text = "%s, %s\n%d rounds/min  ·  %d m/s  ·  %.1f MOA  ·  %d damage\nErgonomics %d  ·  %.1f kg  ·  aim time %.2f s  ·  reload %.1f s  ·  sight zeroed at %d m" % [
 			s["kind"], s["caliber"], s["rpm"], roundi(s["velocity"]), s["moa"], roundi(s["damage"]),
 			s["ergonomics"], s["weight"], s["ads_time"], s["reload"], zero]

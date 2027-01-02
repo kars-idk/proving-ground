@@ -14,6 +14,9 @@ const BUTTONS: Dictionary = {
 	"prone": ["br", Vector2(-290, -100), 58.0, false],
 	"breath": ["br", Vector2(-420, -560), 62.0, false],
 	"zoom": ["br", Vector2(-300, -740), 52.0, false],
+	"point": ["br", Vector2(-280, -500), 50.0, false],
+	"autorun": ["bl", Vector2(440, -370), 46.0, false],
+	"light": ["tr", Vector2(-350, 70), 46.0, false],
 	"lean_l": ["bl", Vector2(110, -540), 58.0, false],
 	"lean_r": ["bl", Vector2(260, -540), 58.0, false],
 	"look": ["br", Vector2(-500, -330), 56.0, false],
@@ -92,7 +95,7 @@ func shown(id: String) -> bool:
 		"breath":
 			return status.get("aiming", false)
 		"zoom":
-			return status.get("optic", 0) == WeaponData.VARIABLE
+			return status.get("zoomable", false)
 	return true
 
 
@@ -267,6 +270,20 @@ func _icon(id: String, c: Vector2, r: float) -> void:
 			draw_polyline(lid, INK, w, true)
 			draw_circle(c + Vector2(0, - r * 0.1), r * 0.13, INK)
 			_text(c + Vector2(0, r * 0.47), "FREE LOOK", int(r * 0.22), INK)
+		"point":
+			_text(c + Vector2(0, - r * 0.16), "POINT", int(r * 0.36), INK)
+			_text(c + Vector2(0, r * 0.26), "AIM", int(r * 0.32), INK)
+		"light":
+			var head: = PackedVector2Array([c + Vector2(- r * 0.04, - r * 0.34), c + Vector2(r * 0.2, - r * 0.4), c + Vector2(r * 0.2, r * 0.12), c + Vector2(- r * 0.04, r * 0.06)])
+			draw_colored_polygon(head, INK)
+			draw_rect(Rect2(c + Vector2(- r * 0.5, - r * 0.26), Vector2(r * 0.46, r * 0.24)), INK)
+			for k in [-1.0, 0.0, 1.0]:
+				draw_line(c + Vector2(r * 0.3, - r * 0.14 + k * r * 0.16), c + Vector2(r * 0.56, - r * 0.14 + k * r * 0.3), INK, w, true)
+			_text(c + Vector2(0, r * 0.47), "LIGHT", int(r * 0.28), INK)
+		"autorun":
+			_chevron(c + Vector2(0, - r * 0.34), r * 0.3, -1.0, w)
+			_chevron(c + Vector2(0, - r * 0.04), r * 0.3, -1.0, w)
+			_text(c + Vector2(0, r * 0.45), "AUTO", int(r * 0.3), INK)
 		"menu":
 			for k in [-1.0, 0.0, 1.0]:
 				draw_line(c + Vector2(- r * 0.42, k * r * 0.3), c + Vector2(r * 0.42, k * r * 0.3), INK, w, true)
@@ -298,10 +315,31 @@ func _lit(id: String) -> bool:
 			return status.get("firing", false)
 		"look":
 			return status.get("looking", false)
+		"point":
+			return status.get("point", false)
+		"autorun":
+			return status.get("autorun", false)
+		"light":
+			return status.get("light", false)
 	return false
 
 
 func _draw() -> void:
+	# on a computer there are no buttons to draw, only what the player needs to know
+	if Settings.pc:
+		_draw_readouts()
+		_draw_lean()
+		var flags: Array = []
+		for item in [["aiming", "AIMING"], ["point", "POINT AIM"], ["autorun", "AUTO RUN"]]:
+			if status.get(item[0], false) and item[0] != "aiming":
+				flags.append(item[1])
+		flags.append(str(status.get("mode", "AUTO")))
+		flags.append(["STANDING", "CROUCHED", "PRONE"][int(status.get("stance", 0))])
+		_text(Vector2(size.x - 36, size.y - 40), "  ·  ".join(PackedStringArray(flags)), 24, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_RIGHT, 900.0)
+		var loading: float = status.get("reload", -1.0)
+		if loading >= 0.0:
+			draw_arc(size * 0.5, 34.0, - PI / 2.0, - PI / 2.0 + TAU * loading, 48, Color(1.0, 0.78, 0.35), 5.0, true)
+		return
 	for id in _places:
 		if not shown(id):
 			continue
@@ -333,6 +371,10 @@ func _draw_stick() -> void:
 	draw_arc(origin, 130.0, 0.0, TAU, 56, Color(1, 1, 1, alpha), 3.0, true)
 	var knob: = origin + Vector2(stick_vector.x, - stick_vector.y) * 100.0
 	draw_circle(knob, 48.0, ACTIVE if sprinting else Color(1, 1, 1, alpha * 0.55))
+	# the sprint zone: a 120 degree arc above the stick
+	var lit: = ACTIVE if sprinting else Color(1, 1, 1, 0.45 if stick_active else 0.16)
+	draw_arc(origin, 130.0 * TouchInputController.SPRINT_PUSH + 6.0, -PI / 2.0 - TouchInputController.SPRINT_ARC,
+			-PI / 2.0 + TouchInputController.SPRINT_ARC, 32, lit, 9.0, true)
 	if stick_active:
 		_text(origin + Vector2(0, -215), "SPRINT", 26, ACTIVE if sprinting else Color(1, 1, 1, 0.35))
 

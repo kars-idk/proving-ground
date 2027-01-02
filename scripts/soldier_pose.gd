@@ -11,22 +11,46 @@ var lean := 0.0
 var blade := 0.35                 # torso turned so the support shoulder leads
 var head_up := 0.0                # extra neck tilt when lying down
 var jolt := 0.0                   # short flinch when hit
+var prone := 0.0                  # 0..1, lying down: legs spread, and crawl when moving
+var crawl := 0.0
+var crawling := 0.0
+var clamp := false                # support thumb over the top of the handguard
+var ragdoll: Ragdoll              # set when dead
+
+const LEAN := 0.46                # how far the upper body tips over in a full peek
 
 
 func _process_modification() -> void:
 	var sk := get_skeleton()
 	if sk == null:
 		return
+	if ragdoll:
+		if not ragdoll.captured:
+			_living(sk)
+			ragdoll.capture(sk)
+		ragdoll.apply(sk)
+		return
+	_living(sk)
+
+
+func _living(sk: Skeleton3D) -> void:
 	# spine: model faces +Z, so turning about -Y brings the left (+X) shoulder forward
-	_turn(sk, "DEF-spine.001", Vector3.FORWARD, -lean * 0.2)
+	# the whole body above the waist peeks, not only the head
+	_turn(sk, "DEF-spine.001", Vector3.FORWARD, -lean * LEAN)
 	_turn(sk, "DEF-spine.002", Vector3.UP, -blade * 0.6)
 	_turn(sk, "DEF-spine.002", Vector3.RIGHT, pitch * 0.45 + jolt * 0.25)
 	_turn(sk, "DEF-spine.003", Vector3.UP, -blade * 0.4)
-	_turn(sk, "DEF-spine.003", Vector3.FORWARD, -lean * 0.14)
+	if prone > 0.01:
+		for leg in [["L", 1.0, 0.0], ["R", -1.0, 0.5]]:
+			var side: String = leg[0]
+			var out: float = leg[1]
+			var step := maxf(0.0, sin((crawl + float(leg[2])) * TAU)) * crawling
+			_turn(sk, "DEF-thigh." + side, Vector3.BACK, out * (0.28 + 0.55 * step) * prone)
+			_turn(sk, "DEF-shin." + side, Vector3.BACK, -out * (0.1 + 0.95 * step) * prone)
 	_turn(sk, "DEF-neck", Vector3.UP, blade * 0.8)
 	_turn(sk, "DEF-neck", Vector3.RIGHT, pitch * 0.35 + head_up)
 	_reach(sk, "R", right_target, Vector3(-0.6, -0.8, -0.1))
-	_reach(sk, "L", left_target, Vector3(0.45, -0.85, 0.1))
+	_reach(sk, "L", left_target, Vector3(0.9, -0.45, 0.1) if clamp else Vector3(0.45, -0.85, 0.1))
 	for side in ["R", "L"]:
 		for finger in ["f_index", "f_middle", "f_ring", "f_pinky"]:
 			for k in [1, 2, 3]:
@@ -76,7 +100,7 @@ func _reach(sk: Skeleton3D, side: String, target: Vector3, pole: Vector3) -> voi
 	_point(sk, fore, target - sk.get_bone_global_pose(fore).origin)
 	var wrist := forward
 	if side == "L":
-		wrist = (forward * 0.6 + Vector3(-0.6, 0.35, 0.0)).normalized()
+		wrist = (forward * 0.45 + Vector3(-0.85, 0.2, 0.0)).normalized() if clamp else (forward * 0.6 + Vector3(-0.6, 0.35, 0.0)).normalized()
 	else:
 		wrist = (forward * 0.9 + Vector3(0.25, 0.1, 0.0)).normalized()
 	_point(sk, hand, wrist)

@@ -4,12 +4,14 @@ extends Node
 
 const REFLEX_SHADER: = preload("res://shaders/reflex.gdshader")
 const SCOPE_SHADER: = preload("res://shaders/scope.gdshader")
+const THERMAL_LAYER: = 1 << 10   # the thermal sight's camera; warm things light up for it
 
 var viewport: SubViewport
 var camera: Camera3D
 var material: ShaderMaterial
 var optic: = 0
-var high_zoom: = true
+var zoom_step: = 0
+var _spec: Dictionary = { }
 var resolution: = 640
 
 
@@ -32,27 +34,36 @@ func set_resolution(pixels: int) -> void:
 
 
 func magnification() -> float:
-	if optic == WeaponData.PRISM:
-		return 4.0
-	if optic == WeaponData.VARIABLE:
-		return 6.0 if high_zoom else 1.0
-	return 1.0
+	if _spec.is_empty():
+		return 1.0
+	return _spec["zooms"][zoom_step]
 
 
 func is_magnified() -> bool:
-	return optic == WeaponData.PRISM or optic == WeaponData.VARIABLE
+	return not _spec.is_empty()
 
 
 func toggle_zoom() -> void:
-	high_zoom = not high_zoom
+	if _spec.is_empty():
+		return
+	zoom_step = (zoom_step + 1) % _spec["zooms"].size()
 	_apply_zoom()
 
 
+func has_zoom_steps() -> bool:
+	return not _spec.is_empty() and _spec["zooms"].size() > 1
+
+
 func equip(rig: GunRig, stats: Dictionary, zero: float) -> void:
+	if optic != rig.optic:
+		zoom_step = int(WeaponData.SCOPES.get(rig.optic, { }).get("start", 0))
 	optic = rig.optic
+	_spec = WeaponData.SCOPES.get(optic, { })
+	camera.cull_mask = 1 | (THERMAL_LAYER if optic == WeaponData.THERMAL else 0)
 	material = null
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if optic == WeaponData.IRONS:
+		_spec = { }
 		return
 	var lens: = MeshInstance3D.new()
 	var quad: = QuadMesh.new()
@@ -65,9 +76,9 @@ func equip(rig: GunRig, stats: Dictionary, zero: float) -> void:
 	if is_magnified():
 		material.shader = SCOPE_SHADER
 		material.set_shader_parameter("scope_image", viewport.get_texture())
-		material.set_shader_parameter("reticle", 2 if optic == WeaponData.PRISM else 3)
+		material.set_shader_parameter("reticle", _spec["reticle"])
+		material.set_shader_parameter("thermal", 1.0 if optic == WeaponData.THERMAL else 0.0)
 		material.set_shader_parameter("lens_radius", rig.lens_half.x)
-		material.set_shader_parameter("eye_relief", rig.eye_z - rig.lens_center.z)
 	else:
 		material.shader = REFLEX_SHADER
 		material.set_shader_parameter("reticle", 0 if optic == WeaponData.RED_DOT else 1)
@@ -86,6 +97,7 @@ func _apply_zoom() -> void:
 		return
 	var tan_true: float = float(get_meta("tan_apparent")) / magnification()
 	material.set_shader_parameter("tan_true", tan_true)
+	# the lowest power of a variable sight shows no magnification at all
 	camera.fov = rad_to_deg(2.0 * atan(tan_true))
 
 
@@ -106,6 +118,8 @@ func set_holdovers(stats: Dictionary, sight_height: float, zero: float) -> void:
 func update(anim: WeaponAnimationController, eye: Camera3D, aiming: float) -> void:
 	if material == null or not is_magnified():
 		return
+	material.set_shader_parameter("eyebox", anim.eye_shift)
+	material.set_shader_parameter("squeeze", anim.eye_squeeze)
 	var active: = aiming > 0.02
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
 	material.set_shader_parameter("aligned", smoothstep(0.45, 0.92, aiming))

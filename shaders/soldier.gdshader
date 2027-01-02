@@ -12,6 +12,8 @@ uniform vec4 wounds[6];
 
 varying vec3 rest;
 
+uniform float thermal_warm = 1.0;
+
 void vertex() {
 	rest = CUSTOM0.xyz;
 }
@@ -82,4 +84,9 @@ void fragment() {
 	}
 	ALBEDO = c;
 	ROUGHNESS = rough;
+	// seen through the thermal sight (only its camera draws layers 1 and 11 alone), a person glows
+	if (CAMERA_VISIBLE_LAYERS == 1025u && thermal_warm > 0.5) {
+		ALBEDO = vec3(1.0);
+		EMISSION = vec3(1.4);
+	}
 }

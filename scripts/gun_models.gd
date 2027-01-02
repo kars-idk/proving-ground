@@ -360,15 +360,28 @@ static func _sights(rig: GunRig, stats: Dictionary, body: MeshKit) -> void:
 
 	body.use("alloy", ALLOY).chamfer_box(Vector3(0, 0.039, 0.074), Vector3(0.022, 0.01, 0.024), 0.002)
 	body.chamfer_box(Vector3(0, 0.039, front_z), Vector3(0.022, 0.01, 0.024), 0.002)
+	_head(rig, body, mount)
+
+
+static func _head(rig: GunRig, body: MeshKit, mount: float) -> void:
+	if WeaponData.SCOPES.has(rig.optic):
+		var spec: Dictionary = WeaponData.SCOPES[rig.optic]
+		var k: float = spec["size"]
+		match spec["body"]:
+			"prism":
+				_prism(rig, body, mount, k)
+			"tube":
+				_variable(rig, body, mount, k)
+			"hybrid":
+				_hybrid(rig, body, mount)
+			"thermal":
+				_thermal(rig, body, mount)
+		return
 	match rig.optic:
 		WeaponData.RED_DOT:
 			_red_dot(rig, body, mount)
 		WeaponData.HOLO:
 			_holographic(rig, body, mount)
-		WeaponData.PRISM:
-			_prism(rig, body, mount)
-		WeaponData.VARIABLE:
-			_variable(rig, body, mount)
 		WeaponData.REFLEX:
 			_reflex(rig, body, mount)
 
@@ -387,25 +400,63 @@ static func _lens(rig: GunRig, y: float, z: float, half_w: float, half_h: float)
 	rig.lens_half = Vector2(half_w, half_h)
 
 
+# The main red dot, shaped after the owner's picture: a wide rounded window standing on a
+# neck above a tall, plain block with sloped shoulders.
 static func _red_dot(rig: GunRig, body: MeshKit, mount: float) -> void:
-	var y: = mount + 0.032
+	var y: = mount + 0.040
 	rig.axis_y = y
-	body.use("alloy", ALLOY).chamfer_box(Vector3(0, mount + 0.006, -0.014), Vector3(0.028, 0.012, 0.048), 0.003)
-	body.chamfer_box(Vector3(0, mount + 0.015, -0.014), Vector3(0.018, 0.008, 0.036), 0.002)
-	body.tube(Vector3(0, y, 0.02), Vector3(0, y, -0.048), 0.0188, 0.0152, 44)
-	body.torus(Vector3(0, y, 0.018), Vector3.BACK, 0.0188, 0.0016, 30, 8)
-	body.torus(Vector3(0, y, -0.046), Vector3.BACK, 0.0188, 0.0016, 30, 8)
-	body.use("steel", STEEL).cylinder(Vector3(0, y + 0.017, -0.014), Vector3(0, y + 0.029, -0.014), 0.0085, 0.0085, 16)
-	body.cylinder(Vector3(0.017, y, -0.014), Vector3(0.029, y, -0.014), 0.0085, 0.0085, 16)
-	body.use("alloy", EDGE)
-	body.torus(Vector3(0, y + 0.026, -0.014), Vector3.UP, 0.0089, 0.0012, 16, 5)
-	body.torus(Vector3(0.026, y, -0.014), Vector3.RIGHT, 0.0089, 0.0012, 16, 5)
-	body.torus(Vector3(0, y, -0.012), Vector3.BACK, 0.0191, 0.0011, 30, 5)
+	var z: = -0.014
+	# the block: lower half, a groove, upper half with its shoulders bevelled
+	body.use("alloy", Color("1d1c1f")).chamfer_box(Vector3(0, mount + 0.0058, 0.002), Vector3(0.0405, 0.0116, 0.058), 0.0022)
+	body.use("dark", DARK).box(Vector3(0, mount + 0.0118, 0.002), Vector3(0.0385, 0.0009, 0.056))
+	body.use("alloy", Color("232226")).chamfer_box(Vector3(0, mount + 0.0166, 0.002), Vector3(0.0405, 0.0087, 0.058), 0.0036)
+	# neck
+	body.use("alloy", Color("1b1a1d")).chamfer_box(Vector3(0, mount + 0.0224, z + 0.002), Vector3(0.031, 0.005, 0.028), 0.0016)
+	_window(body, y + 0.0012, z, Vector3(0.0236, 0.0180, 0.0115), Vector3(0.0188, 0.0138, 0.0085), 0.017)
+	# a thin lip round the glass and the side knobs of the emitter
+	_window(body, y + 0.0012, z + 0.0092, Vector3(0.0206, 0.0155, 0.0098), Vector3(0.0188, 0.0138, 0.0085), 0.0018)
 	for side in [-1.0, 1.0]:
-		_screw(body, Vector3(side * 0.014, mount + 0.006, -0.002), Vector3(side, 0, 0), 0.0032)
-		_screw(body, Vector3(side * 0.014, mount + 0.006, -0.028), Vector3(side, 0, 0), 0.0032)
-	_lens(rig, y, -0.04, 0.0152, 0.0152)
-	rig.eye_z = 0.17
+		_screw(body, Vector3(side * 0.0204, mount + 0.0058, -0.016), Vector3(side, 0, 0), 0.0034)
+		_screw(body, Vector3(side * 0.0204, mount + 0.0058, 0.02), Vector3(side, 0, 0), 0.0034)
+	body.use("rubber", RUBBER).cylinder(Vector3(-0.0205, mount + 0.017, 0.002), Vector3(-0.0245, mount + 0.017, 0.002), 0.0052, 0.0052, 14)
+	_lens(rig, y + 0.0012, z, 0.0188, 0.0138)
+	rig.eye_z = 0.175
+
+
+static func _hybrid(rig: GunRig, body: MeshKit, mount: float) -> void:
+	# a holographic sight with a flip magnifier behind it: you look through the magnifier
+	_holographic(rig, body, mount)
+	var y: float = rig.axis_y
+	body.use("alloy", ALLOY).chamfer_box(Vector3(0, mount + 0.007, 0.066), Vector3(0.026, 0.014, 0.026), 0.003)
+	body.chamfer_box(Vector3(0, mount + 0.018, 0.066), Vector3(0.012, 0.016, 0.018), 0.002)
+	body.cylinder(Vector3(0, y, 0.05), Vector3(0, y, 0.084), 0.017, 0.017, 28, false, false)
+	body.cylinder(Vector3(0, y, 0.084), Vector3(0, y, 0.094), 0.017, 0.0205, 28, false, false)
+	body.tube(Vector3(0, y, 0.094), Vector3(0, y, 0.112), 0.0205, 0.0172, 40)
+	body.torus(Vector3(0, y, 0.05), Vector3.BACK, 0.017, 0.0016, 26, 6)
+	body.use("steel", STEEL).cylinder(Vector3(-0.012, y - 0.006, 0.066), Vector3(-0.026, y - 0.006, 0.066), 0.0045, 0.0045, 12)
+	_lens(rig, y, 0.106, 0.0172, 0.0172)
+	rig.tan_apparent = 0.0172 / 0.072
+	rig.eye_z = 0.106 + 0.072
+
+
+static func _thermal(rig: GunRig, body: MeshKit, mount: float) -> void:
+	var y: = mount + 0.044
+	rig.axis_y = y
+	body.use("alloy", Color("3a382f")).chamfer_box(Vector3(0, mount + 0.008, -0.02), Vector3(0.034, 0.016, 0.09), 0.003)
+	body.chamfer_box(Vector3(0, y, -0.038), Vector3(0.058, 0.052, 0.09), 0.012)
+	body.use("alloy", Color("2d2b24")).chamfer_box(Vector3(0, y + 0.029, -0.036), Vector3(0.036, 0.008, 0.06), 0.003)
+	body.cylinder(Vector3(0, y, -0.083), Vector3(0, y, -0.104), 0.022, 0.027, 28, false, false)
+	body.tube(Vector3(0, y, -0.104), Vector3(0, y, -0.13), 0.027, 0.022, 28)
+	body.use("dark", Color("161a22")).disc(Vector3(0, y, -0.106), Vector3.FORWARD, 0.0, 0.022, 28)
+	body.use("alloy", Color("3a382f")).cylinder(Vector3(0, y, 0.007), Vector3(0, y, 0.035), 0.019, 0.019, 28, false, false)
+	body.use("rubber", RUBBER).cylinder(Vector3(0, y, 0.035), Vector3(0, y, 0.047), 0.019, 0.022, 28, false, false)
+	body.tube(Vector3(0, y, 0.047), Vector3(0, y, 0.068), 0.022, 0.018, 40)
+	for i in 3:
+		body.use("rubber", RUBBER).chamfer_box(Vector3(0.031, y + 0.008 - i * 0.012, -0.02), Vector3(0.004, 0.008, 0.012), 0.0015)
+	body.use("steel", STEEL).cylinder(Vector3(-0.028, y, -0.05), Vector3(-0.038, y, -0.05), 0.011, 0.011, 18)
+	_lens(rig, y, 0.062, 0.018, 0.018)
+	rig.tan_apparent = 0.018 / 0.07
+	rig.eye_z = 0.062 + 0.07
 
 
 static func _holographic(rig: GunRig, body: MeshKit, mount: float) -> void:
@@ -594,42 +645,42 @@ static func _stencil(m: MeshKit, text: String, origin: Vector3, right: Vector3, 
 		at += right * height * 0.95
 
 
-static func _prism(rig: GunRig, body: MeshKit, mount: float) -> void:
+static func _prism(rig: GunRig, body: MeshKit, mount: float, k: float = 1.0) -> void:
 	var y: = mount + 0.039
 	rig.axis_y = y
 	body.use("alloy", ALLOY).chamfer_box(Vector3(0, mount + 0.007, -0.004), Vector3(0.03, 0.014, 0.07), 0.003)
 	body.chamfer_box(Vector3(0, mount + 0.018, -0.004), Vector3(0.018, 0.012, 0.046), 0.002)
-	body.tube(Vector3(0, y, 0.056), Vector3(0, y, 0.016), 0.0208, 0.0166, 56)
-	body.chamfer_box(Vector3(0, y, -0.012), Vector3(0.038, 0.038, 0.058), 0.012)
-	body.cylinder(Vector3(0, y, -0.038), Vector3(0, y, -0.062), 0.019, 0.0232, 28, false, false)
-	body.tube(Vector3(0, y, -0.062), Vector3(0, y, -0.096), 0.0232, 0.0198, 28)
-	body.use("polymer", Color("7a1c12")).chamfer_box(Vector3(0, y + 0.0215, -0.012), Vector3(0.007, 0.005, 0.044), 0.002)
-	body.use("steel", STEEL).cylinder(Vector3(0.016, y, -0.012), Vector3(0.028, y, -0.012), 0.009, 0.009, 16)
-	_lens(rig, y, 0.05, 0.0166, 0.0166)
-	rig.tan_apparent = 0.0166 / 0.068
+	body.tube(Vector3(0, y, 0.056), Vector3(0, y, 0.016), 0.0208 * k, 0.0166 * k, 56)
+	body.chamfer_box(Vector3(0, y, -0.012), Vector3(0.038 * k, 0.038 * k, 0.058 * k), 0.012 * k)
+	body.cylinder(Vector3(0, y, -0.038), Vector3(0, y, -0.062), 0.019 * k, 0.0232 * k, 28, false, false)
+	body.tube(Vector3(0, y, -0.062), Vector3(0, y, -0.096), 0.0232 * k, 0.0198 * k, 28)
+	body.use("polymer", Color("7a1c12")).chamfer_box(Vector3(0, y + 0.0215 * k, -0.012), Vector3(0.007, 0.005, 0.044), 0.002)
+	body.use("steel", STEEL).cylinder(Vector3(0.016, y, -0.012), Vector3(0.028 * k, y, -0.012), 0.009, 0.009, 16)
+	_lens(rig, y, 0.05, 0.0166 * k, 0.0166 * k)
+	rig.tan_apparent = 0.0166 * k / 0.068
 	rig.eye_z = 0.05 + 0.068
 
 
-static func _variable(rig: GunRig, body: MeshKit, mount: float) -> void:
+static func _variable(rig: GunRig, body: MeshKit, mount: float, k: float = 1.0) -> void:
 	var y: = mount + 0.046
 	rig.axis_y = y
 	body.use("alloy", ALLOY)
 	for z in [0.015, -0.085]:
 		body.chamfer_box(Vector3(0, mount + 0.008, z), Vector3(0.028, 0.016, 0.018), 0.003)
 		body.chamfer_box(Vector3(0, mount + 0.022, z), Vector3(0.012, 0.022, 0.014), 0.002)
-		body.torus(Vector3(0, y, z), Vector3.BACK, 0.0182, 0.0036, 26, 8)
-	body.cylinder(Vector3(0, y, 0.052), Vector3(0, y, -0.14), 0.017, 0.017, 26, false, false)
-	body.cylinder(Vector3(0, y, -0.14), Vector3(0, y, -0.175), 0.017, 0.0225, 26, false, false)
-	body.tube(Vector3(0, y, -0.175), Vector3(0, y, -0.215), 0.0225, 0.0195, 28)
-	body.cylinder(Vector3(0, y, 0.052), Vector3(0, y, 0.072), 0.017, 0.0228, 28, false, false)
-	body.tube(Vector3(0, y, 0.072), Vector3(0, y, 0.11), 0.0228, 0.019, 56)
-	body.chamfer_box(Vector3(0, y, -0.038), Vector3(0.038, 0.038, 0.04), 0.01)
-	body.use("steel", STEEL).cylinder(Vector3(0, y + 0.017, -0.038), Vector3(0, y + 0.036, -0.038), 0.0125, 0.0125, 20)
-	body.cylinder(Vector3(0.017, y, -0.038), Vector3(0.036, y, -0.038), 0.0115, 0.0115, 20)
-	body.use("rubber", RUBBER).cylinder(Vector3(0, y, 0.056), Vector3(0, y, 0.07), 0.0215, 0.0225, 28)
+		body.torus(Vector3(0, y, z), Vector3.BACK, 0.0182 * k, 0.0036, 26, 8)
+	body.cylinder(Vector3(0, y, 0.052), Vector3(0, y, -0.14), 0.017 * k, 0.017 * k, 26, false, false)
+	body.cylinder(Vector3(0, y, -0.14), Vector3(0, y, -0.175 * k), 0.017 * k, 0.0225 * k * k, 26, false, false)
+	body.tube(Vector3(0, y, -0.175 * k), Vector3(0, y, -0.215 * k * k), 0.0225 * k * k, 0.0195 * k * k, 28)
+	body.cylinder(Vector3(0, y, 0.052), Vector3(0, y, 0.072), 0.017 * k, 0.0228 * k, 28, false, false)
+	body.tube(Vector3(0, y, 0.072), Vector3(0, y, 0.11), 0.0228 * k, 0.019 * k, 56)
+	body.chamfer_box(Vector3(0, y, -0.038), Vector3(0.038 * k, 0.038 * k, 0.04), 0.01 * k)
+	body.use("steel", STEEL).cylinder(Vector3(0, y + 0.017, -0.038), Vector3(0, y + 0.036, -0.038), 0.0125 * k, 0.0125 * k, 20)
+	body.cylinder(Vector3(0.017, y, -0.038), Vector3(0.036, y, -0.038), 0.0115 * k, 0.0115 * k, 20)
+	body.use("rubber", RUBBER).cylinder(Vector3(0, y, 0.056), Vector3(0, y, 0.07), 0.0215 * k, 0.0225 * k, 28)
 	body.use("steel", STEEL).cylinder(Vector3(0.012, y + 0.018, 0.063), Vector3(0.019, y + 0.03, 0.063), 0.004, 0.003, 10)
-	_lens(rig, y, 0.104, 0.019, 0.019)
-	rig.tan_apparent = 0.019 / 0.084
+	_lens(rig, y, 0.104, 0.019 * k, 0.019 * k)
+	rig.tan_apparent = 0.019 * k / 0.084
 	rig.eye_z = 0.104 + 0.084
 
 
@@ -781,12 +832,16 @@ static func _left_hand(m: MeshKit, grip: int) -> void:
 		_finger(m, 0.012, 0.0085, [Vector3(-0.02, -0.044, -0.176), Vector3(-0.002, -0.038, -0.176), Vector3(0.014, -0.04, -0.194)])
 		_arm(m, Vector3(-0.028, -0.088, -0.172), Vector3(-0.07, -0.132, -0.11), Vector3(-0.215, -0.3, 0.18))
 		return
-	var drop: = -0.014 if grip == 2 else 0.0
-	_finger(m, 0.017, 0.0165, [Vector3(-0.0235, -0.04 + drop, -0.172), Vector3(-0.012, -0.047 + drop, -0.246)])
+	# C clamp: well out on the handguard, fingers under it, thumb over the top rail
+	var drop: = -0.012 if grip == 2 else 0.0
+	var out: = -0.046
+	_finger(m, 0.0175, 0.017, [Vector3(-0.0245, -0.032 + drop, -0.176 + out), Vector3(-0.016, -0.045 + drop, -0.244 + out)])
 	for k in 4:
-		var z: = -0.178 - k * 0.0222
+		var z: = -0.178 - k * 0.0222 + out
 		m.use("glove", GLOVE)
 		_finger(m, 0.0098, 0.0078, [Vector3(-0.008, -0.046 + drop, z), Vector3(0.022, -0.038 + drop, z - 0.002),
-				Vector3(0.0335, -0.014, z - 0.004), Vector3(0.03, 0.006, z - 0.005)])
-	_finger(m, 0.0122, 0.0086, [Vector3(-0.028, -0.04 + drop, -0.162), Vector3(-0.0345, -0.012, -0.186), Vector3(-0.0315, 0.006, -0.216)])
-	_arm(m, Vector3(-0.028, -0.05 + drop, -0.165), Vector3(-0.066, -0.086 + drop, -0.108), Vector3(-0.23, -0.265, 0.19))
+				Vector3(0.0335, -0.014, z - 0.004), Vector3(0.028, 0.01, z - 0.005)])
+	m.use("glove", GLOVE)
+	_finger(m, 0.0135, 0.0088, [Vector3(-0.027, -0.018, -0.214), Vector3(-0.029, 0.024, -0.238),
+			Vector3(-0.012, 0.0455, -0.255), Vector3(0.009, 0.046, -0.272)])
+	_arm(m, Vector3(-0.036, -0.036 + drop, -0.212), Vector3(-0.088, -0.062 + drop, -0.166), Vector3(-0.29, -0.2, 0.08))

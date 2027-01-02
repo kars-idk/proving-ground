@@ -8,18 +8,26 @@ const MODEL := "res://art/soldier/AnimationLibrary_Godot_Standard.gltf"
 const SHADER := preload("res://shaders/soldier.gdshader")
 const HIT_LAYER := 4  # physics layer for body hit boxes
 const PALETTES := [
-	[Color("3b4029"), Color("544a2e"), Color("1f2617"), Color("2a1f14")],
-	[Color("8a7652"), Color("a8966f"), Color("5e4d33"), Color("6d6a55")],
+	[Color("3b4029"), Color("544a2e"), Color("1f2617"), Color("2a1f14")],   # green
+	[Color("8a7652"), Color("a8966f"), Color("5e4d33"), Color("6d6a55")],   # tan
+	[Color("4c545c"), Color("687078"), Color("2f353c"), Color("3d434a")],   # grey
+	[Color("17181a"), Color("25272a"), Color("0d0e10"), Color("1d1f22")],   # black
 ]
-# zone, bone, radius, length (0 = ball), offset along the bone
+# zone, bone, radius, length (0 = ball), offset along the bone, lies across the body
 const BOXES := [
-	["head", "DEF-head", 0.13, 0.0, 0.12],
-	["torso", "DEF-spine.002", 0.17, 0.5, 0.08],
-	["pelvis", "DEF-hips", 0.16, 0.3, 0.03],
-	["arm", "DEF-upper_arm.L", 0.065, 0.3, 0.14], ["arm", "DEF-upper_arm.R", 0.065, 0.3, 0.14],
-	["arm", "DEF-forearm.L", 0.055, 0.32, 0.15], ["arm", "DEF-forearm.R", 0.055, 0.32, 0.15],
-	["leg", "DEF-thigh.L", 0.095, 0.44, 0.2], ["leg", "DEF-thigh.R", 0.095, 0.44, 0.2],
-	["leg", "DEF-shin.L", 0.075, 0.5, 0.23], ["leg", "DEF-shin.R", 0.075, 0.5, 0.23],
+	["head", "DEF-head", 0.13, 0.0, 0.11],
+	["neck", "DEF-neck", 0.09, 0.2, 0.04],
+	["torso", "DEF-spine.003", 0.135, 0.52, 0.02, true],
+	["torso", "DEF-spine.002", 0.19, 0.44, 0.06],
+	["torso", "DEF-spine.001", 0.175, 0.38, 0.05],
+	["pelvis", "DEF-hips", 0.175, 0.4, 0.01],
+	["arm", "DEF-upper_arm.L", 0.085, 0.0, 0.02], ["arm", "DEF-upper_arm.R", 0.085, 0.0, 0.02],
+	["arm", "DEF-upper_arm.L", 0.075, 0.34, 0.15], ["arm", "DEF-upper_arm.R", 0.075, 0.34, 0.15],
+	["arm", "DEF-forearm.L", 0.065, 0.34, 0.14], ["arm", "DEF-forearm.R", 0.065, 0.34, 0.14],
+	["arm", "DEF-hand.L", 0.065, 0.0, 0.06], ["arm", "DEF-hand.R", 0.065, 0.0, 0.06],
+	["leg", "DEF-thigh.L", 0.115, 0.5, 0.2], ["leg", "DEF-thigh.R", 0.115, 0.5, 0.2],
+	["leg", "DEF-shin.L", 0.09, 0.54, 0.22], ["leg", "DEF-shin.R", 0.09, 0.54, 0.22],
+	["leg", "DEF-foot.L", 0.095, 0.0, 0.07], ["leg", "DEF-foot.R", 0.095, 0.0, 0.07],
 ]
 
 static var _painted: ArrayMesh
@@ -43,6 +51,15 @@ var _jolt := 0.0
 var _flash: MeshInstance3D
 var _flash_left := 0.0
 var _drop := 0.0
+var _hit_point := Vector3.ZERO
+var _hit_way := Vector3.ZERO
+var _hit_age := 10.0
+var _velocity := Vector3.ZERO
+var _crawl := 0.0
+var _gun_fall := 0.0
+var light_on := false
+var _torch: SpotLight3D
+var _glare: MeshInstance3D
 var _cloth: ShaderMaterial
 var _wounds := PackedVector4Array()
 var _wound_next := 0
@@ -141,7 +158,7 @@ func wound(point: Vector3, direction: Vector3) -> void:
 
 # Where the chest is now, for the pool that forms under a body.
 func torso_position() -> Vector3:
-	return (_boxes[1].get_child(0) as Node3D).global_position
+	return (_boxes[3].get_child(0) as Node3D).global_position
 
 
 # The equipment from SPMK2's SpacetrekPMC (MIT, see art/friend_gear/NOTICE.txt): helmet with
@@ -169,6 +186,7 @@ func _gear() -> void:
 		cloth.shader = load("res://shaders/rifle.gdshader")
 		cloth.set_shader_parameter("z_clip", 1.0)
 		cloth.set_shader_parameter("lift", 1.25)
+		cloth.set_shader_parameter("thermal_warm", 1.0)
 		for node in source.find_children("*", "MeshInstance3D", true, false):
 			for i in node.mesh.get_surface_count():
 				node.mesh.surface_set_material(i, cloth)
@@ -209,6 +227,8 @@ func _hit_box(spec: Array) -> void:
 		capsule.height = maxf(spec[3], spec[2] * 2.0)
 		shape.shape = capsule
 	shape.position.y = spec[4]
+	if spec.size() > 5:
+		shape.rotation.z = PI / 2.0
 	area.add_child(shape)
 	holder.add_child(area)
 	_boxes.append(area)
@@ -229,6 +249,21 @@ func set_weapon(loadout: Dictionary) -> void:
 	muzzle_point = rig.muzzle
 	rifle = rig
 	add_child(rifle)
+	rifle.add_child(Flashlight.body(muzzle_point, 1))
+	_torch = Flashlight.beam()
+	_torch.position = Vector3(-0.036, -0.004, muzzle_point.z + 0.12)
+	rifle.add_child(_torch)
+	var halo := ShaderMaterial.new()
+	halo.shader = preload("res://shaders/flare.gdshader")
+	var card := QuadMesh.new()
+	card.size = Vector2(1.0, 1.0)
+	card.material = halo
+	_glare = MeshInstance3D.new()
+	_glare.mesh = card
+	_glare.position = _torch.position
+	_glare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glare.visible = false
+	rifle.add_child(_glare)
 	var glow := StandardMaterial3D.new()
 	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -245,29 +280,58 @@ func set_weapon(loadout: Dictionary) -> void:
 	rifle.add_child(_flash)
 
 
+func set_light(on: bool) -> void:
+	light_on = on and alive
+	_torch.visible = light_on
+	_glare.visible = light_on
+
+
+# where the torch is and which way it points, for blinding whoever looks into it
+func light_from() -> Vector3:
+	return _torch.global_position
+
+
+func light_way() -> Vector3:
+	return -_torch.global_transform.basis.z.normalized()
+
+
 func flash() -> void:
 	_flash_left = 0.05
 
 
-func flinch() -> void:
+func flinch(point := Vector3.ZERO, direction := Vector3.ZERO) -> void:
 	_jolt = 1.0
+	if direction != Vector3.ZERO:
+		_hit_point = point
+		_hit_way = direction
+		_hit_age = 0.0
 
 
 func die() -> void:
 	if not alive:
 		return
 	alive = false
-	pose.active = false
-	_play("Death01", 1.3, 0.1)
+	set_light(false)
+	var way := _hit_way
+	var point := _hit_point
+	if _hit_age > 1.0:          # nothing recent to go by: fall backwards
+		way = global_transform.basis.z
+		point = torso_position()
+	var doll := Ragdoll.new()
+	doll.setup(point, way, _velocity, global_position.y)
+	pose.ragdoll = doll
+	anim.speed_scale = 0.0
 	for area in _boxes:
 		area.collision_layer = 0
-	_drop = 0.0
+	_gun_fall = 0.0
 
 
 func revive() -> void:
 	_heal()
 	alive = true
+	pose.ragdoll = null
 	pose.active = true
+	_hit_age = 10.0
 	_placed = false
 	_playing = ""
 	_play("Idle", 1.0, 0.0)
@@ -275,7 +339,7 @@ func revive() -> void:
 		area.collision_layer = HIT_LAYER
 
 
-func _play(name_: String, rate: float, blend: float = 0.2) -> void:
+func _play(name_: String, rate: float, blend: float = 0.3) -> void:
 	if _playing != name_:
 		_playing = name_
 		anim.play(name_, blend)
@@ -287,14 +351,19 @@ func drive(delta: float, at: Vector3, yaw: float, pitch: float, stance: int, lea
 	if delta <= 0.0:
 		return
 	_jolt = move_toward(_jolt, 0.0, delta * 5.0)
+	_hit_age += delta
 	_flash_left -= delta
 	_flash.visible = _flash_left > 0.0
 	if not alive:
-		_drop = minf(1.0, _drop + delta * 2.2)
-		# the rifle slips out of the hands to the ground
-		rifle.position = rifle.position.lerp(Vector3(0.35, 0.05, -0.35), _drop * 0.25)
-		rifle.rotation.z = lerp_angle(rifle.rotation.z, PI / 2.0, _drop * 0.25)
-		rifle.rotation.x = lerp_angle(rifle.rotation.x, 0.0, _drop * 0.25)
+		if pose.ragdoll:
+			pose.ragdoll.update(delta, get_world_3d().direct_space_state)
+		# the rifle slips out of the hands and drops to the ground
+		if rifle.position.y > 0.06:
+			_gun_fall += 9.8 * delta
+			rifle.position.y = maxf(0.06, rifle.position.y - _gun_fall * delta)
+			rifle.position.x += 0.35 * delta
+			rifle.rotation.z = lerp_angle(rifle.rotation.z, PI / 2.0, minf(1.0, delta * 6.0))
+			rifle.rotation.x = lerp_angle(rifle.rotation.x, 0.0, minf(1.0, delta * 6.0))
 		return
 	if not _placed or at.distance_to(_last) > 4.0:
 		_placed = true
@@ -302,13 +371,19 @@ func drive(delta: float, at: Vector3, yaw: float, pitch: float, stance: int, lea
 		_speed = 0.0
 	var moved := at - _last
 	_last = at
+	_velocity = _velocity.lerp(moved / delta, minf(1.0, delta * 10.0))
 	position = at
 	rotation.y = yaw
 	var flat := Vector2(moved.x, moved.z).length() / delta
 	_speed = lerpf(_speed, flat, minf(1.0, delta * 10.0))
 	var backwards := moved.dot(-global_transform.basis.z) < -0.004
 	var prone := stance == PlayerBody.Stance.PRONE
-	_prone = move_toward(_prone, 1.0 if prone else 0.0, delta * 3.0)
+	_prone = move_toward(_prone, 1.0 if prone else 0.0, delta * 2.4)
+	if _prone > 0.5 and _speed > 0.1:
+		_crawl = fmod(_crawl + delta * clampf(_speed * 1.8, 0.4, 1.6), 1.0)
+	pose.prone = smoothstep(0.0, 1.0, _prone)
+	pose.crawl = _crawl
+	pose.crawling = move_toward(pose.crawling, 1.0 if _speed > 0.1 else 0.0, delta * 4.0)
 	_pivot.rotation.x = -PI * 0.5 * smoothstep(0.0, 1.0, _prone)
 	_pivot.position = Vector3(0, 0.16 * _prone, 0.85 * _prone)
 
@@ -336,7 +411,10 @@ func drive(delta: float, at: Vector3, yaw: float, pitch: float, stance: int, lea
 func _hold_rifle(delta: float, pitch: float, lean: float, running: bool) -> void:
 	var aim := clampf(pitch, -1.1, 1.1) * (1.0 - _prone * 0.6)
 	var chest := to_local(skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone("DEF-spine.003")).origin)
-	var look := Basis(Vector3.RIGHT, aim) * Basis(Vector3.BACK, -lean * 0.3)
+	var hinge := to_local(skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone("DEF-spine.001")).origin)
+	var over := Basis(Vector3.BACK, -lean * SoldierPose.LEAN)
+	chest = hinge + over * (chest - hinge)
+	var look := Basis(Vector3.RIGHT, aim) * over
 	var butt := chest + Basis(Vector3.RIGHT, aim * 0.6) * Vector3(0.105, 0.085, -0.035)
 	var basis := look
 	if running:
@@ -349,7 +427,9 @@ func _hold_rifle(delta: float, pitch: float, lean: float, running: bool) -> void
 	var into := skeleton.global_transform.affine_inverse() * global_transform
 	var gun := rifle.transform
 	pose.right_target = into * (gun * Vector3(0.028, -0.09, 0.105))
-	pose.left_target = into * (gun * Vector3(-0.03, -0.062, -0.17))
+	# C clamp: support hand far forward with the thumb over the top, elbow out
+	pose.left_target = into * (gun * (Vector3(-0.03, -0.062, -0.17) if running else Vector3(-0.045, -0.012, -0.235)))
+	pose.clamp = not running
 	pose.forward = (into.basis * -gun.basis.z).normalized()
 	var crouched := _playing.begins_with("Crouch")
 	pose.pitch = 0.0 if running else aim + (0.3 if crouched else 0.0)

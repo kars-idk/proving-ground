@@ -8,7 +8,8 @@ signal released(id: String)
 signal slid(id: String, travel: Vector2)
 
 const STICK_RADIUS: = 130.0
-const SPRINT_PUSH: = 1.45
+const SPRINT_PUSH: = 1.15         # how far past the ring the thumb goes to sprint
+const SPRINT_ARC: = PI / 3.0      # either side of straight up: 120 degrees in all
 const LOOK_WHILE_HELD: Array = ["breath", "look"]
 const FIRE_BUTTONS: Array = ["fire", "fire_left"]
 const SLIDERS: Array = ["lean_l", "lean_r"]
@@ -18,7 +19,9 @@ var enabled: = true
 var move: = Vector2.ZERO
 var sprint: = false
 
+var keys_held: Dictionary = { }   # actions held down on the keyboard or mouse
 var _look: = Vector2.ZERO
+var _mouse: = Vector2.ZERO
 var _touches: Dictionary = { }
 var _held: Dictionary = { }
 var _stick_origin: = Vector2.ZERO
@@ -31,14 +34,25 @@ func take_look() -> Vector2:
 	return out
 
 
+func add_mouse(travel: Vector2) -> void:
+	_mouse += travel
+
+
+func take_mouse() -> Vector2:
+	var out: = _mouse
+	_mouse = Vector2.ZERO
+	return out
+
+
 func is_held(id: String) -> bool:
-	return _held.get(id, 0) > 0
+	return _held.get(id, 0) > 0 or keys_held.has(id)
 
 
 func release_all() -> void:
 	for index in _touches.keys():
 		_up(index)
 	_look = Vector2.ZERO
+	_mouse = Vector2.ZERO
 
 
 func _input(event: InputEvent) -> void:
@@ -60,7 +74,7 @@ func _notification(what: int) -> void:
 
 func _down(index: int, at: Vector2) -> void:
 	_up(index)
-	var id: = hud.button_at(at)
+	var id: = "" if Settings.pc else hud.button_at(at)
 	var screen: = hud.size
 	if hud.editing:
 		if id == "":
@@ -103,7 +117,7 @@ func _drag(index: int, at: Vector2, relative: Vector2) -> void:
 			var raw: = Vector2(offset.x, - offset.y) / STICK_RADIUS
 			var strength: = clampf((raw.length() - 0.12) / 0.88, 0.0, 1.0)
 			move = raw.normalized() * strength if strength > 0.0 else Vector2.ZERO
-			sprint = - offset.y > STICK_RADIUS * SPRINT_PUSH and absf(offset.x) < - offset.y * 0.7
+			sprint = raw.length() > SPRINT_PUSH and absf(raw.angle_to(Vector2(0, 1))) <= SPRINT_ARC
 			hud.stick_vector = move
 		"edit":
 			if not str(touch["id"]).begins_with("edit_"):

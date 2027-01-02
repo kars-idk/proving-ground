@@ -34,6 +34,10 @@ var _push_goal := Vector3.ZERO
 var _shot := 0
 var _since := 10.0
 var _rng := RandomNumberGenerator.new()
+var _later: Array = []          # [seconds left, turn kick, push kick]
+var _fight := Vector2.ZERO      # where the shooter's correction has drifted to
+var _fight_goal := Vector2.ZERO
+var _fight_time := 0.0
 
 
 static func _pattern(gun: String) -> Dictionary:
@@ -51,13 +55,22 @@ static func path(gun: String, n: int) -> float:
 	return (amp * sin(n * w) + amp2 * sin(n * w2)) * ramp
 
 
-# How hard shot `n` climbs, as a share of the rifle's climb figure.
+# How hard shot `n` climbs, as a share of the rifle's climb figure: the first five
+# rounds kick the muzzle up, the next three let it drop back a little while the
+# shooter catches it, and from then on it holds with only a slow creep.
+const KICK := [1.12, 1.04, 0.92, 0.76, 0.56]
+const CATCH := [-0.26, -0.24, -0.14]
+
+
 static func climb_at(gun: String, n: int) -> float:
 	var p: Dictionary = _pattern(gun)
-	var settle: float = p["settle"]
 	var hold: float = p["hold"]
 	var peak: float = p["peak"]
-	return hold + peak * exp(- n / settle)
+	if n < KICK.size():
+		return peak * KICK[n]
+	if n < KICK.size() + CATCH.size():
+		return peak * CATCH[n - KICK.size()]
+	return hold + peak * 0.11
 
 
 func shot(flip: float, side: float, back: float, interval: float, gun: String) -> void:
@@ -72,13 +85,32 @@ func shot(flip: float, side: float, back: float, interval: float, gun: String) -
 	_interval = interval
 	_wander = clampf(path(gun, _shot) / maxf(absf(amp), 0.01), -1.0, 1.0)
 
-	_turn_goal.x = flip * (0.4 + 0.55 * exp(- _shot / 5.0)) * _rng.randf_range(0.93, 1.07)
-	_turn_goal.y = flip * 0.45 * lean * side
+	# the dot jumps hard for the first three rounds and then only trembles
+	var jump: float = 1.0 if _shot < 3 else 0.8
+	# no two rounds push the same: now and then one bites harder
+	var bite: float = _rng.randf_range(0.8, 1.22) * (1.25 if _rng.randf() < 0.1 else 1.0)
+	_turn_goal.x = flip * (0.4 + 0.55 * exp(- _shot / 5.0)) * jump * bite
+	# the dot never repeats itself exactly: a little of each shot goes its own way
+	_turn_goal.y = flip * 0.45 * lean * side + flip * _rng.randf_range(-0.16, 0.16)
 	_turn_goal.z = flip * 0.22 * even
 
 	_push_goal.z = minf(_push_goal.z * 0.35 + back * 0.85 * first, back * 1.15)
 	_push_goal.x = 0.0009 * lean
 	_push_goal.y = -0.0011 * _rng.randf_range(0.7, 1.3)
+	# the rifle's own beat after the shot: the bolt carrier hits the back of the
+	# buffer, then slams home and dips the muzzle
+	_later.append([0.028, Vector3(flip * 5.0, flip * _rng.randf_range(-3.0, 3.0), 0.0), Vector3(0.0, 0.0, back * 22.0)])
+	_later.append([minf(0.062, interval * 0.75), Vector3(-flip * 4.0, 0.0, flip * _rng.randf_range(-3.0, 3.0)), Vector3(0.0, -0.05, -back * 14.0)])
+
+
+# 0..1, how far the rifle has settled into a run of automatic fire
+func hold() -> float:
+	return _hold
+
+
+# how many rounds into the burst the last shot was, 0 for the first
+func burst() -> int:
+	return _shot
 
 
 func update(delta: float) -> void:
@@ -87,6 +119,18 @@ func update(delta: float) -> void:
 		var h: float = minf(left, STEP)
 		left -= h
 		_since += h
+		for i in range(_later.size() - 1, -1, -1):
+			_later[i][0] -= h
+			if _later[i][0] <= 0.0:
+				_turn_v += _later[i][1]
+				_push_v += _later[i][2]
+				_later.remove_at(i)
+		# the shooter keeps correcting and never gets it quite right
+		_fight_time -= h
+		if _fight_time <= 0.0:
+			_fight_time = _rng.randf_range(0.09, 0.22)
+			_fight_goal = Vector2(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0))
+		_fight = _fight.lerp(_fight_goal, 1.0 - exp(-11.0 * h))
 		# each shot is its own sharp beat
 		_turn_goal *= exp(-9.0 * h)
 		_push_goal *= exp(-12.0 * h)
@@ -97,6 +141,6 @@ func update(delta: float) -> void:
 		var firing: bool = _since < _interval + 0.06
 		_hold += ((1.0 if firing else 0.0) - _hold) * (1.0 - exp(- (7.0 if firing else 9.0) * h))
 		_drift += ((_wander if firing else 0.0) - _drift) * (1.0 - exp(-6.0 * h))
-	angle = _turn
+	angle = _turn + Vector3(_fight.x * 0.07, _fight.y * 0.09, _fight.x * _fight.y * 0.05) * _hold
 	# while firing the rifle sits a little lower and further back, and wanders sideways
-	offset = _push + Vector3(_drift * 0.0022, -0.0032 * _hold, 0.006 * _hold)
+	offset = _push + Vector3(_drift * 0.0022 + _fight.y * 0.0019 * _hold, -0.0032 * _hold + _fight.x * 0.0014 * _hold, 0.006 * _hold)

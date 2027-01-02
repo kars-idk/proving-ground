@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.9.0
+The game is now called Kiki's Trail. Everyone in a room needs this version.
+
+- Added: Windows version (download, unzip, run). Keyboard and mouse with a KEYS tab to change
+  every key, fullscreen on F11. Phones and PCs can join the same room.
+- Added: intro screen, new icon, "Kiki's Stables" training ground, "Kiki's World" team
+  deathmatch, a mosque with four openings in the middle of the map.
+- Added: rooms of up to 4 players, each with a colour and a side of the map. Spawns are placed
+  far from other players (50 m where the map allows; about 46 m if someone is dead centre).
+  5 seconds of spawn protection, which ends if you fire.
+- Added: ragdolls that fall the way the bullet was going; hits count over the whole body and
+  the back of the neck.
+- Added: flashlights that blind, a thin laser beam with a dot that scales with range.
+- Added: diving (prone while sprinting), auto run, point aim, C clamp, free peek, sprint on
+  the top 120 degrees of the stick, lean from the waist up, crawl and stance animations.
+- Added: Kiki red dot as the default sight, more scopes and zoom levels.
+- Added: options for sprinting to cancel lean and crouch, auto hold breath when aiming, and a
+  "Potato" graphics level below Low.
+- Changed: recoil kicks up for the first five rounds, dips, settles, and returns to where it
+  started. Scope reticles stop shaking after the first rounds. Added bolt movement, uneven
+  shots, the shooter's imperfect correction, muzzle flash and dust, and layered shot sounds.
+- Changed: the black edge in magnified scopes moves in from the side when you turn or strafe.
+- Changed: slower movement, much more stamina, less slide when stopping, quieter breathing,
+  brighter colours.
+- Fixed: on the team deathmatch map in 0.8.0, a movement limit meant for the range kept players
+  from reaching part of the map.
+- Not tested: on a real phone or tablet, on real Windows, or between devices over the internet.
+
 ## 0.8.0
 - Added: the team deathmatch map. Online matches are played on it, and the TDM MAP button in the
   menu lets you walk it alone (press it again to go back). Not play-tested.

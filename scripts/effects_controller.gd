@@ -94,12 +94,13 @@ func muzzle_flash(suppressed: bool, aiming: = 0.0) -> void:
 		return
 	_flash_frames = 2
 	_cards.visible = true
-	var size: = (0.22 if suppressed else 1.0) * _rng.randf_range(0.8, 1.25) * lerpf(1.0, 0.7, aiming)
+	# every flash is its own shape, and some rounds throw a much bigger one
+	var size: = (0.22 if suppressed else 1.0) * _rng.randf_range(0.55, 1.2) * (1.45 if _rng.randf() < 0.16 else 1.0) * lerpf(1.0, 0.7, aiming)
 	_cards.scale = Vector3.ONE * size
 	_face.rotation.z = _rng.randf() * TAU
 	for material in _card_materials:
 		material.set_shader_parameter("seed", _rng.randf())
-	_light.light_energy = 0.15 if suppressed else 0.9
+	_light.light_energy = 0.15 if suppressed else _rng.randf_range(0.7, 1.9)
 	# layer 2 is the rifle itself
 	_light.light_cull_mask = 0xFFFFD if through_tube else 0xFFFFF
 	_light.visible = true
@@ -109,7 +110,7 @@ func eject_casing(position_world: Vector3, velocity: Vector3, orientation: Basis
 	var casing: Dictionary = _casings[_casing_next]
 	_casing_next = (_casing_next + 1) % CASINGS
 	var node: MeshInstance3D = casing["node"]
-	node.global_transform = Transform3D(orientation * Basis(Vector3.RIGHT, - PI / 2.0) * Basis.from_scale(Vector3.ONE * 0.72), position_world)
+	node.global_transform = Transform3D(orientation * Basis(Vector3.RIGHT, - PI / 2.0) * Basis.from_scale(Vector3.ONE * 0.88), position_world)
 	node.visible = true
 	casing["velocity"] = velocity
 	casing["axis"] = Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)).normalized()
@@ -118,6 +119,19 @@ func eject_casing(position_world: Vector3, velocity: Vector3, orientation: Basis
 	casing["bounces"] = 0
 	casing["resting"] = false
 
+
+
+# a little dust thrown up by muzzle blast
+func puff(point: Vector3, normal: Vector3) -> void:
+	var dust: = _dust[_dust_next]
+	_dust_next = (_dust_next + 1) % _dust.size()
+	dust.global_position = point + normal * 0.03
+	dust.direction = (normal + Vector3.UP * 0.3).normalized()
+	dust.color = Color(0.7, 0.66, 0.58, 0.22)
+	dust.scale_amount_min = 0.08
+	dust.scale_amount_max = 0.22
+	dust.restart()
+	dust.emitting = true
 
 
 func impact(point: Vector3, normal: Vector3, surface: String, direction: Vector3, leave_mark: bool) -> void:
@@ -171,11 +185,12 @@ func set_laser(on: bool, from: Vector3, direction: Vector3, camera_position: Vec
 			normal = - normal
 		var point: Vector3 = hit["position"] + normal * 0.004
 		reach = from.distance_to(point)
-		var size: = maxf(0.024, camera_position.distance_to(point) * 0.0095)
+		# a real spot: small, and it looks smaller the further away it lands
+		var size: = 0.009 + camera_position.distance_to(point) * 0.0016
 		var side: = normal.cross(Vector3.UP if absf(normal.y) < 0.95 else Vector3.RIGHT).normalized()
 		_laser.global_transform = Transform3D(Basis(side, normal.cross(side), normal) * Basis.from_scale(Vector3.ONE * size), point)
 		_laser.visible = true
-	var length: = minf(reach, 7.0)
+	var length: = minf(reach, 45.0)
 	if length < 0.15:
 		return
 	var middle: = from + direction * length * 0.5
@@ -183,8 +198,9 @@ func set_laser(on: bool, from: Vector3, direction: Vector3, camera_position: Vec
 	if across.length() < 0.5:
 		return
 	var face: = across.cross(direction).normalized()
-	_beam.global_transform = Transform3D(Basis(across * 0.0035, direction * length, face), middle)
-	_beam_material.set_shader_parameter("strength", 0.11 + heat * 0.35)
+	_beam.global_transform = Transform3D(Basis(across * 0.0028, direction * length, face), middle)
+	_beam_material.set_shader_parameter("strength", 0.2 + heat * 0.35)
+	_beam_material.set_shader_parameter("metres", length)
 	_beam.visible = true
 
 
@@ -195,7 +211,7 @@ func update(delta: float) -> void:
 	elif _cards:
 		_cards.visible = false
 		_light.visible = false
-	heat = maxf(0.0, heat - delta * 0.45)
+	heat = maxf(0.0, heat - delta * 0.28)
 	if _smoke:
 		_smoke.emitting = heat > 0.16
 		_smoke.color.a = clampf(heat * 0.14, 0.02, 0.13)
@@ -237,11 +253,11 @@ func _move_casing(casing: Dictionary, delta: float) -> void:
 			casing["spin"] *= 0.7
 		else:
 			casing["resting"] = true
-			node.global_transform = Transform3D(Basis(Vector3.UP, _rng.randf() * TAU) * Basis(Vector3.RIGHT, PI / 2.0) * Basis.from_scale(Vector3.ONE * 0.72), at)
+			node.global_transform = Transform3D(Basis(Vector3.UP, _rng.randf() * TAU) * Basis(Vector3.RIGHT, PI / 2.0) * Basis.from_scale(Vector3.ONE * 0.88), at)
 			return
 	casing["velocity"] = velocity
 	var basis: = Basis(casing["axis"], casing["spin"] * delta) * node.global_transform.basis
-	node.global_transform = Transform3D(basis.orthonormalized().scaled_local(Vector3.ONE * 0.72), at)
+	node.global_transform = Transform3D(basis.orthonormalized().scaled_local(Vector3.ONE * 0.88), at)
 
 
 func _card(size: Vector2, facing: Basis, offset: Vector3, stretch: float) -> MeshInstance3D:
@@ -423,11 +439,12 @@ void fragment() {
 	beam.code = """shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_add, fog_disabled;
 uniform float strength = 0.1;
+uniform float metres = 10.0;
 void fragment() {
 	float across = 1.0 - abs(UV.x * 2.0 - 1.0);
 	float along = 1.0 - UV.y;
 	ALBEDO = vec3(1.0, 0.05, 0.03);
-	ALPHA = across * across * strength * pow(1.0 - along, 1.6) * smoothstep(0.0, 0.04, along);
+	ALPHA = across * across * strength * (1.0 - along * 0.75) * smoothstep(0.08, 0.7, along * metres);
 }"""
 	_beam_material = ShaderMaterial.new()
 	_beam_material.shader = beam

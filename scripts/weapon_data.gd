@@ -45,7 +45,9 @@ const WEAPONS: Array = [
 	},
 	]
 
-const OPTICS: Array = ["Iron sights", "Red dot", "Holographic", "4x prism", "1-6x variable", "Reflex (4 reticles)"]
+const OPTICS: Array = ["Iron sights", "Kiki red dot", "Holographic", "4x prism", "1-6x variable", "Reflex (4 reticles)",
+		"2x prism", "3.5x prism", "1-4x variable", "1-4-8x variable", "3-9x scope", "3-12x scope", "5-25x long range",
+		"7-35x long range", "1x / 3x hybrid holo", "Thermal 1.75-7x"]
 const MUZZLES: Array = ["Flash hider", "Compensator", "Suppressor"]
 const GRIPS: Array = ["No foregrip", "Vertical grip", "Angled grip"]
 const STOCKS: Array = ["Standard stock", "Heavy stock", "Light stock"]
@@ -64,6 +66,24 @@ const PRISM: = 3
 const VARIABLE: = 4
 const REFLEX: = 5
 const SUPPRESSOR: = 2
+
+# sights you look through with their own picture: zoom steps, reticle (see shaders/scope.gdshader),
+# model family and size
+const SCOPES: Dictionary = {
+	3: { "zooms": [4.0], "reticle": 2, "body": "prism", "size": 1.0 },
+	4: { "zooms": [1.0, 6.0], "reticle": 3, "body": "tube", "size": 1.0, "start": 1 },
+	6: { "zooms": [2.0], "reticle": 4, "body": "prism", "size": 0.88 },
+	7: { "zooms": [3.5], "reticle": 5, "body": "prism", "size": 1.08 },
+	8: { "zooms": [1.0, 4.0], "reticle": 4, "body": "tube", "size": 0.93, "start": 1 },
+	9: { "zooms": [1.0, 4.0, 8.0], "reticle": 8, "body": "tube", "size": 1.02, "start": 1 },
+	10: { "zooms": [3.0, 6.0, 9.0], "reticle": 6, "body": "tube", "size": 1.06 },
+	11: { "zooms": [3.0, 6.0, 12.0], "reticle": 8, "body": "tube", "size": 1.12 },
+	12: { "zooms": [5.0, 12.0, 25.0], "reticle": 6, "body": "tube", "size": 1.2 },
+	13: { "zooms": [7.0, 16.0, 35.0], "reticle": 6, "body": "tube", "size": 1.26 },
+	14: { "zooms": [1.0, 3.0], "reticle": 5, "body": "hybrid", "size": 1.0, "start": 1 },
+	15: { "zooms": [1.75, 3.5, 7.0], "reticle": 7, "body": "thermal", "size": 1.0 },
+	}
+const THERMAL: = 15
 const CLEAR_MAG: = 3
 
 
@@ -119,6 +139,7 @@ static func _choice(loadout: Dictionary, slot: String, total: int) -> int:
 	if total > 1 and removed(loadout, slot):
 		return 1
 	if total > 2 and slot == "optic" and int(loadout.get("parts", 0)) & REFLEX_SWAP:
+		# swapped for another sight: the choice is kept in the loadout
 		return 2
 	return 0
 
@@ -128,8 +149,17 @@ static func fitted(loadout: Dictionary) -> Dictionary:
 	var out: = clean(loadout)
 	var build: Dictionary = WEAPONS[out["weapon"]].get("build", { })
 	for slot in build:
-		out[slot] = build[slot][_choice(out, slot, build[slot].size())]
+		var choice: int = _choice(out, slot, build[slot].size())
+		if slot == "optic" and choice == 2:
+			out[slot] = swapped_sight(loadout)
+		else:
+			out[slot] = build[slot][choice]
 	return out
+
+
+static func swapped_sight(loadout: Dictionary) -> int:
+	var picked: int = clampi(int(loadout.get("optic", REFLEX)), 0, OPTICS.size() - 1)
+	return REFLEX if picked == IRONS else picked
 
 
 # the words the menu shows for one slot
@@ -138,7 +168,10 @@ static func shown(loadout: Dictionary, slot: String) -> String:
 	var weapon: Dictionary = WEAPONS[l["weapon"]]
 	if slot != "weapon" and weapon.has("labels"):
 		var words: Array = weapon["labels"][slot]
-		return words[_choice(l, slot, words.size())]
+		var choice: int = _choice(l, slot, words.size())
+		if slot == "optic" and choice == 2:
+			return OPTICS[swapped_sight(loadout)]
+		return words[choice]
 	return label(slot, l[slot])
 
 
@@ -163,10 +196,10 @@ static func stats(loadout: Dictionary) -> Dictionary:
 	s["drift"] *= [1.0, 0.6, 0.8][muzzle]
 	s["kick"] *= [1.0, 0.95, 0.85][muzzle] * [1.0, 0.82, 1.15][stock]
 	s["flip"] *= [1.0, 0.8, 0.82][muzzle] * [1.0, 0.9, 1.08][stock]
-	var ergo: int = s["ergonomics"] + [0, -1, -2, -6, -9, -1][optic] + [0, -2, -11][muzzle] + [0, 3, 10][grip] + [0, -6, 9][stock] + [0, -3, -13, 0][mag] - laser
+	var ergo: int = s["ergonomics"] + [0, -1, -2, -6, -9, -1, -3, -5, -7, -10, -11, -12, -15, -17, -8, -10][optic] + [0, -2, -11][muzzle] + [0, 3, 10][grip] + [0, -6, 9][stock] + [0, -3, -13, 0][mag] - laser
 
 	s["ergonomics"] = clampi(ergo, 10, 95)
-	s["weight"] += [0.0, 0.1, 0.35, 0.45, 0.65, 0.12][optic] + [0.0, 0.05, 0.5][muzzle] + [0.0, 0.12, 0.08][grip] + [0.0, 0.3, -0.15][stock] + [0.0, 0.14, 0.75, 0.0][mag] + 0.12 * laser
+	s["weight"] += [0.0, 0.12, 0.35, 0.45, 0.65, 0.12, 0.3, 0.42, 0.55, 0.68, 0.72, 0.8, 0.95, 1.05, 0.62, 0.75][optic] + [0.0, 0.05, 0.5][muzzle] + [0.0, 0.12, 0.08][grip] + [0.0, 0.3, -0.15][stock] + [0.0, 0.14, 0.75, 0.0][mag] + 0.12 * laser
 
 	s["ads_time"] = 0.4 - s["ergonomics"] * 0.0026
 	s["suppressed"] = muzzle == SUPPRESSOR

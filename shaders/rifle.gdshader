@@ -13,6 +13,8 @@ uniform vec3 ground : source_color = vec3(0.22, 0.20, 0.17);
 uniform float sheen = 0.55;
 uniform float lift = 1.7;
 
+uniform float thermal_warm = 0.0;
+
 void vertex() {
 	Z_CLIP_SCALE = z_clip;
 }
@@ -26,6 +28,11 @@ void fragment() {
 	float mirror = mix(0.035, 0.11, UV2.y) + pow(1.0 - facing, 4.0) * 0.5;
 	EMISSION = mix(ground, sky, smoothstep(-0.35, 0.75, bounce.y)) * mirror * (1.0 - UV2.x * 0.65) * sheen
 			* clamp(dot(COLOR.rgb, vec3(12.0)), 0.25, 1.0);
+	// seen through the thermal sight (only its camera draws layers 1 and 11 alone), a person glows
+	if (CAMERA_VISIBLE_LAYERS == 1025u && thermal_warm > 0.5) {
+		ALBEDO = vec3(1.0);
+		EMISSION = vec3(1.4);
+	}
 	if (normal_depth > 0.0) {
 		NORMAL_MAP = texture(normal_map, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_depth;

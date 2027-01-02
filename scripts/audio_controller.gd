@@ -6,7 +6,7 @@ extends Node
 const FLAT: Dictionary = {
 	"shot_kestrel": 20, "shot_shrike": 20, "shot_osprey": 18,
 	"shot_kestrel_s": 10, "shot_hk416": 20, "shot_hk416_s": 10, "shot_shrike_s": 10, "shot_osprey_s": 10,
-	"dry": 2, "selector": 2, "mag_out": 1, "mag_in": 1, "bolt_back": 1, "bolt_release": 1,
+	"tail": 10, "action": 6, "dry": 2, "selector": 2, "mag_out": 1, "mag_in": 1, "bolt_back": 1, "bolt_release": 1,
 	"hit_marker": 4, "kill": 2, "ui": 2, "breath_in": 1, "breath_out": 1, "cloth": 2, "land": 1,
 	"step_concrete1": 2, "step_concrete2": 2, "step_concrete3": 2,
 	"step_dirt1": 2, "step_dirt2": 2, "step_dirt3": 2,

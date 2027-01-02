@@ -17,7 +17,13 @@ const DEFAULTS: = {
 	"ads_toggle": true,
 	"ads_look": true,
 	"fire_look": true,
-	"show_mag": true,
+	"mag_tilt": false,
+	"point_toggle": true,
+	"peek_keep": true,
+	"sprint_cancels": true,
+	"auto_breath": false,
+	"mouse_sens": 1.0,
+	"fullscreen": true,
 	"reflex_reticle": 0,
 	"reflex_colour": "red",
 	"fire_toggle": false,
@@ -46,8 +52,10 @@ const DEFAULTS: = {
 	}
 
 var values: Dictionary = { }
-var loadout: Dictionary = { "weapon": 0, "optic": 2, "muzzle": 0, "grip": 0, "stock": 0, "magazine": 0, "laser": 0, "parts": 0 }
+var loadout: Dictionary = { "weapon": 0, "optic": 1, "muzzle": 0, "grip": 0, "stock": 0, "magazine": 0, "laser": 0, "parts": 0 }
 var hud_layout: Dictionary = { }
+var binds: Dictionary = { }     # computer version: action -> key or mouse button
+var pc: = false                 # keyboard and mouse instead of the touch screen
 
 var _dirty: = false
 var _timer: = 0.0
@@ -55,7 +63,11 @@ var _timer: = 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	pc = OS.has_feature("windows") or "--pc" in OS.get_cmdline_user_args()
 	values = DEFAULTS.duplicate()
+	if pc:
+		values["ads_toggle"] = false
+	binds = PcInput.default_binds()
 	load_file()
 
 
@@ -112,6 +124,9 @@ func save_file() -> void:
 		file.set_value("loadout", key, loadout[key])
 	for key in hud_layout:
 		file.set_value("hud", key, hud_layout[key])
+	for key in binds:
+		file.set_value("binds", key, binds[key])
+	file.set_value("meta", "version", 9)
 	file.save(PATH)
 
 
@@ -127,6 +142,14 @@ func load_file() -> void:
 		var index = file.get_value("loadout", key, loadout[key])
 		if typeof(index) == TYPE_INT:
 			loadout[key] = index
+	# from 0.9 the new red dot is the standard sight
+	if int(file.get_value("meta", "version", 0)) < 9:
+		loadout["optic"] = WeaponData.RED_DOT
+		mark_dirty()
+	for key in binds.keys():
+		var code = file.get_value("binds", key, binds[key])
+		if code is String:
+			binds[key] = code
 	if file.has_section("hud"):
 		for key in file.get_section_keys("hud"):
 			var entry = file.get_value("hud", key)

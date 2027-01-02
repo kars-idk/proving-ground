@@ -30,7 +30,7 @@ func _go():
 	var code_file := OS.get_environment("PG_CODE")
 	m.net.damaged.connect(func(t, a, zone, p, d, hp): events.append("hit %s hp=%d" % [zone, hp]))
 	m.net.killed.connect(func(v, k, zone): events.append("killed by " + zone))
-	m.net.respawned.connect(func(id): events.append("respawned"))
+	m.net.respawned.connect(func(id, spot): events.append("respawned"))
 	if mode == "guest" or (mode == "" and role == "shooter"): await wait(3.0)
 	var problem := ""
 	m.net.failed.connect(func(why): say("failed: " + why))
@@ -51,16 +51,16 @@ func _go():
 	for i in 900:
 		await process_frame
 		if m._online: break
-	say("joined=%s players_seen=%d" % [m._online, m._men.size()])
+	say("joined=%s players_seen=%d spawn=%s" % [m._online, m._men.size(), str(m.body.position.snapped(Vector3.ONE))])
 	if role == "victim":
-		await wait(12.0 if mode.ends_with("host") else 9.0, Vector3(0, 40.05, -6.0))
+		await wait(14.0 if mode.ends_with("host") else 12.0, Vector3(0, 40.05, -6.0))
 		say("events " + str(events))
 		say("hp=%d dead=%s" % [m._hp, m._dead])
 		say("score: " + m._score_label.text)
 		await wait(8.0)
 		say("later: hp=%d dead=%s events %s" % [m._hp, m._dead, str(events)])
 	elif role == "shooter":
-		if mode.ends_with("host"): await wait(5.0, Vector3(0, 40.05, 1.5))  # let the guest arrive
+		await wait(6.0 if mode.ends_with("host") or relayed else 3.0, Vector3(0, 40.05, 1.5))  # let the guest arrive and protection run out
 		for i in 90:
 			hold(Vector3(0, 40.05, 1.5)); m.view.yaw = 0.0
 			await process_frame

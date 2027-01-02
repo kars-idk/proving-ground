@@ -2,15 +2,19 @@ class_name PerformanceManager
 extends Node
 
 
+# 0 low, 1 medium, 2 high, 3 potato (below low, for 60 fps on middling phones and computers).
+# "lod" is how many pixels of error are allowed before a far model is drawn simpler.
 const PRESETS: Array = [
-	{ "scale": 0.65, "msaa": Viewport.MSAA_DISABLED, "shadows": false, "atlas": 1024, "distance": 25.0, "clutter": false, "scope": 384 },
-	{ "scale": 0.8, "msaa": Viewport.MSAA_2X, "shadows": true, "atlas": 1536, "distance": 40.0, "clutter": true, "scope": 512 },
-	{ "scale": 1.0, "msaa": Viewport.MSAA_2X, "shadows": true, "atlas": 2048, "distance": 60.0, "clutter": true, "scope": 720 },
+	{ "scale": 0.65, "msaa": Viewport.MSAA_DISABLED, "shadows": false, "atlas": 1024, "distance": 25.0, "clutter": false, "scope": 384, "lod": 5.0, "far": 600.0, "fancy": true },
+	{ "scale": 0.8, "msaa": Viewport.MSAA_2X, "shadows": true, "atlas": 1536, "distance": 40.0, "clutter": true, "scope": 512, "lod": 2.5, "far": 900.0, "fancy": true },
+	{ "scale": 1.0, "msaa": Viewport.MSAA_2X, "shadows": true, "atlas": 2048, "distance": 60.0, "clutter": true, "scope": 720, "lod": 1.0, "far": 900.0, "fancy": true },
+	{ "scale": 0.5, "msaa": Viewport.MSAA_DISABLED, "shadows": false, "atlas": 512, "distance": 15.0, "clutter": false, "scope": 256, "lod": 16.0, "far": 320.0, "fancy": false },
 	]
 const WINDOW: = 1.5
 
 var fps: = 0
 var scale: = 0.8
+var fancy: = true   # screen effects: colour grading, dark corners, barrel haze
 
 var _viewport: Viewport
 var _frames: = 0
@@ -22,7 +26,7 @@ var _half_rate: = false
 
 func apply(viewport: Viewport, world: RangeWorld, scope: ScopeController) -> void:
 	_viewport = viewport
-	var preset: Dictionary = PRESETS[clampi(Settings.whole("quality"), 0, 2)]
+	var preset: Dictionary = PRESETS[clampi(Settings.whole("quality"), 0, 3)]
 	scale = preset["scale"]
 	viewport.scaling_3d_scale = scale
 	viewport.msaa_3d = preset["msaa"]
@@ -32,6 +36,10 @@ func apply(viewport: Viewport, world: RangeWorld, scope: ScopeController) -> voi
 	for node in world.clutter:
 		node.visible = preset["clutter"]
 	scope.set_resolution(preset["scope"])
+	viewport.mesh_lod_threshold = preset["lod"]
+	scope.viewport.mesh_lod_threshold = preset["lod"]
+	scope.camera.far = preset["far"]
+	fancy = preset["fancy"]
 	_half_rate = false
 	Engine.max_fps = Settings.whole("fps_cap")
 	_restart_window()
@@ -65,8 +73,8 @@ func update(delta: float) -> void:
 	elif measured > goal * 0.96:
 		_fast += 1
 		_slow = 0
-	var preset: Dictionary = PRESETS[clampi(Settings.whole("quality"), 0, 2)]
-	var lowest: = maxf(0.5, preset["scale"] - 0.25)
+	var preset: Dictionary = PRESETS[clampi(Settings.whole("quality"), 0, 3)]
+	var lowest: = maxf(0.45, preset["scale"] - 0.25)
 	if _slow >= 2:
 		_slow = 0
 		if scale > lowest + 0.001:

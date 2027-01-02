@@ -52,8 +52,8 @@ func update(delta: float) -> void:
 func _lighting() -> void:
 	sun = DirectionalLight3D.new()
 	sun.basis = Basis.looking_at(- SUN_DIR.normalized(), Vector3.UP)
-	sun.light_color = Color(1.0, 0.94, 0.84)
-	sun.light_energy = 1.25
+	sun.light_color = Color(1.0, 0.92, 0.76)
+	sun.light_energy = 1.4
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 45.0
@@ -62,8 +62,8 @@ func _lighting() -> void:
 	sun.shadow_normal_bias = 1.4
 	add_child(sun)
 	var sky_material: = ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.32, 0.47, 0.68)
-	sky_material.sky_horizon_color = Color(0.7, 0.74, 0.78)
+	sky_material.sky_top_color = Color(0.2, 0.45, 0.82)
+	sky_material.sky_horizon_color = Color(0.66, 0.78, 0.9)
 	sky_material.ground_horizon_color = Color(0.62, 0.6, 0.54)
 	sky_material.ground_bottom_color = Color(0.3, 0.27, 0.22)
 	sky_material.sun_angle_max = 20.0

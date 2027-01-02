@@ -19,7 +19,7 @@ func eased() -> float:
 
 
 func fov(hip_fov: float, optic: int) -> float:
-	var zoom: = 11.0 if optic == WeaponData.PRISM or optic == WeaponData.VARIABLE else 9.0
+	var zoom: = 11.0 if WeaponData.SCOPES.has(optic) else 9.0
 	return hip_fov - zoom * eased()
 
 

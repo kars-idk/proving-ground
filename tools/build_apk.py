@@ -82,6 +82,39 @@ def set_version(x):
     assert done == {'code', 'name'}, done
     return bytes(b)
 
+NAME = "Kiki's Trail"
+
+def set_label(x):
+    """Rename the app in resources.arsc: a UTF-16 string, new name no longer than the old one."""
+    old = 'Proving Ground'
+    find = struct.pack('<H', len(old)) + old.encode('utf-16le') + b'\0\0'
+    assert x.count(find) >= 1, 'app name not found'
+    new = struct.pack('<H', len(NAME)) + NAME.encode('utf-16le') + b'\0\0'
+    assert len(new) <= len(find)
+    return x.replace(find, new + b'\0' * (len(find) - len(new)))
+
+def set_icon(name, x):
+    """Put the game's picture in place of each launcher icon, at the same size."""
+    from PIL import Image, ImageDraw
+    size = Image.open(io.BytesIO(x)).size
+    base = os.path.basename(name)
+    if base == 'icon_monochrome.webp':
+        im = Image.new('RGBA', size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        w = size[0]
+        d.ellipse([w * .36, w * .34, w * .64, w * .68], fill=(255, 255, 255, 255))
+        d.chord([w * .30, w * .24, w * .70, w * .54], 180, 360, fill=(255, 255, 255, 255))
+    else:
+        art = {'icon.webp': 'icon.png', 'icon_background.webp': 'icon_bg.png',
+               'splash_icon.webp': 'icon_bg.png', 'icon_foreground.webp': 'icon_fg.png'}[base]
+        source = Image.open(os.path.join(project, 'art', art)).convert('RGBA')
+        if art == 'icon.png':
+            source = Image.open(os.path.join(project, 'art', 'kiki', 'cover.jpg')).crop((145, 0, 765, 620)).convert('RGBA')
+        im = source.resize(size, Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, 'WEBP', lossless=False, quality=92)
+    return out.getvalue()
+
 entries = []
 def add(name, method, data):
     entries.append((name, method, zlib.crc32(data), data if method == 0 else deflate(data), len(data)))
@@ -96,6 +129,11 @@ for i in src.infolist():
         add(n, i.compress_type, pack_index(src.read(n)))
     elif n == 'AndroidManifest.xml':
         add(n, i.compress_type, set_version(src.read(n)))
+    elif n == 'resources.arsc':
+        add(n, i.compress_type, set_label(src.read(n)))
+    elif n.startswith('res/') and os.path.basename(n) in ('icon.webp', 'icon_background.webp',
+            'icon_foreground.webp', 'icon_monochrome.webp', 'splash_icon.webp'):
+        add(n, i.compress_type, set_icon(n, src.read(n)))
     else:
         entries.append((n, i.compress_type, i.CRC, stored(i), i.file_size))
 for path, data in game.items():

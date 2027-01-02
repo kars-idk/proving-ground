@@ -1,18 +1,24 @@
-# Proving Ground
+# Kiki's Trail
 
-**Get the game (Android):** open [download/ProvingGround-0.8.0.apk](download/ProvingGround-0.8.0.apk)
-and tap the download button.
+**Android:** open [download/KikisTrail-0.9.0.apk](download/KikisTrail-0.9.0.apk) and tap the
+download button. It installs over the older "Proving Ground".
+
+**Windows:** open [download/KikisTrail-0.9.0-windows.zip](download/KikisTrail-0.9.0-windows.zip),
+download it, unzip, and run `KikisTrail.exe`. Nothing else to install. Windows may warn about an
+unsigned program: **More info**, then **Run anyway**.
 
 Godot 4.7.2 project. Open the folder in Godot, or build the Android APK with
 `tools/build_apk.py` (needs your own signing key and a previous APK as the shell).
 
-## Play with a friend anywhere
+## Play with friends anywhere
 
 1. Tap **PLAY ONLINE**, then **CREATE ROOM**. A code like `1K7QMX` appears.
 2. Send the code to your friend, and keep the game open.
-3. Your friend taps **PLAY ONLINE**, types the code and taps **JOIN WITH CODE**.
+3. Friends (up to 3) tap **PLAY ONLINE**, type the code and tap **JOIN WITH CODE**.
 
-Nobody types or sees an IP address. The host's phone runs the match, and the two phones
+Phones and PCs can play together. Everyone needs the same version.
+
+Nobody types or sees an IP address. The host's device runs the match, and the devices
 pass messages through a free public MQTT relay (HiveMQ, with EMQX and Mosquitto as
 spares). The relay is shared and offers no guarantee of speed or uptime, and what passes
 through it is not private: positions, shots and hits only.

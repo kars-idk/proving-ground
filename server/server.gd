@@ -17,4 +17,4 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	Engine.max_fps = 30
-	print("Proving Ground server listening on port %d" % port)
+	print("Kiki's Trail server listening on port %d" % port)

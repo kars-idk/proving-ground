@@ -22,6 +22,9 @@ var hits: HitDetectionController
 var effects: EffectsController
 var audio: AudioController
 var touch: TouchInputController
+var keys: PcInput
+var _point_on: = false
+var _autorun: = false
 var perf: PerformanceManager
 var hud: Hud
 var menu: GameMenu
@@ -38,11 +41,17 @@ var _breathed_in: = false
 var _rng: = RandomNumberGenerator.new()
 var _haze: ShaderMaterial
 var _haze_rect: ColorRect
+var _shade_rect: Control
+var _light_on: = false
+var _torch: SpotLight3D
+var _glare: ShaderMaterial
+var _glare_rect: ColorRect
+var _blind: = 0.0
+var _auto_held: = false
 var _heat: float = 0.0
 var _smoke: CPUParticles3D
 var _burst: int = 0
 var _quiet: float = 10.0
-var _scope_shader: Shader
 var _fire_latched: = false
 var _lean_from: = 0.0
 var _lean_dragged: = false
@@ -53,6 +62,7 @@ func _ready() -> void:
 	get_tree().quit_on_go_back = false
 	_build_world()
 	_build_smoke()
+	_build_lights()
 	_grade()
 	_build_interface()
 	_connect_signals()
@@ -61,7 +71,7 @@ func _ready() -> void:
 	_equip()
 	audio.set_volume(Settings.num("volume"))
 	hits.damage_scale = Settings.num("damage_scale")
-	perf.apply(get_viewport(), world, scope)
+	_apply_quality()
 
 	effects.muzzle_flash(false)
 	effects.impact(Vector3(0.4, 0.03, -1.5), Vector3.UP, "steel", Vector3.FORWARD, true)
@@ -69,19 +79,90 @@ func _ready() -> void:
 	menu.visible = true
 	hud.visible = false
 	touch.enabled = false
+	if Settings.pc:
+		_apply_window()
+	if not Engine.has_meta("no_intro") and DisplayServer.get_name() != "headless":
+		add_child(Intro.new())
+
+
+func _apply_window() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var want: = DisplayServer.WINDOW_MODE_FULLSCREEN if Settings.flag("fullscreen") else DisplayServer.WINDOW_MODE_WINDOWED
+	if DisplayServer.window_get_mode() != want:
+		DisplayServer.window_set_mode(want)
+
+
+func _apply_quality() -> void:
+	perf.apply(get_viewport(), world, scope)
+	view.camera.far = PerformanceManager.PRESETS[clampi(Settings.whole("quality"), 0, 3)]["far"]
+	if world.environment:
+		world.environment.adjustment_enabled = perf.fancy
+	_shade_rect.visible = perf.fancy
+
+
+func _build_lights() -> void:
+	_torch = Flashlight.beam()
+	add_child(_torch)
+	_glare = ShaderMaterial.new()
+	_glare.shader = preload("res://shaders/glare.gdshader")
+	var over: = CanvasLayer.new()
+	over.layer = 0
+	add_child(over)
+	_glare_rect = ColorRect.new()
+	_glare_rect.material = _glare
+	_glare_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_glare_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_glare_rect.visible = false
+	over.add_child(_glare_rect)
+
+
+# our own weapon light, and being blinded by everybody else's
+func _lights(delta: float) -> void:
+	var on: = _light_on and not _dead
+	_torch.visible = on
+	if on:
+		var aim: Basis = anim.sight_basis()
+		var at: Vector3 = anim.point(Vector3(-0.036, -0.004, anim.rig.muzzle.z + 0.12))
+		_torch.global_transform = Transform3D(aim, at)
+	var eye: = view.camera.global_position
+	var look: = - view.camera.global_transform.basis.z
+	var space: = body.get_world_3d().direct_space_state
+	var worst: = 0.0
+	var where: = Vector2(0.5, 0.5)
+	var lit: Array = []
+	for d in _dummies:
+		lit.append(d["node"])
+	for id in _men:
+		lit.append(_men[id]["node"])
+	var view_size: = get_viewport().get_visible_rect().size
+	for man: Soldier in lit:
+		if not man.light_on or not man.visible:
+			continue
+		var amount: = Flashlight.blinding(man.light_from(), man.light_way(), eye, look, space)
+		if amount > worst:
+			worst = amount
+			where = view.camera.unproject_position(man.light_from()) / view_size
+	# the eyes are dazzled at once and recover slowly
+	_blind = lerpf(_blind, worst, 1.0 - exp(- (14.0 if worst > _blind else 2.2) * delta))
+	_glare_rect.visible = _blind > 0.01
+	if _glare_rect.visible:
+		_glare.set_shader_parameter("amount", _blind)
+		_glare.set_shader_parameter("source", where)
+		_glare.set_shader_parameter("aspect", view_size.x / view_size.y)
 
 
 func _grade() -> void:
 	var env: Environment = world.environment
 	if env:
-		env.ambient_light_energy = 0.85
+		env.ambient_light_energy = 1.0
 		env.adjustment_enabled = true
-		env.adjustment_brightness = 0.95
-		env.adjustment_contrast = 1.12
-		env.adjustment_saturation = 0.65
+		env.adjustment_brightness = 1.02
+		env.adjustment_contrast = 1.1
+		env.adjustment_saturation = 1.18
 	var shade: Gradient = Gradient.new()
 	shade.set_color(0, Color(0, 0, 0, 0))
-	shade.set_color(1, Color(0, 0, 0, 0.62))
+	shade.set_color(1, Color(0, 0, 0, 0.4))
 	shade.add_point(0.55, Color(0, 0, 0, 0))
 	var texture: GradientTexture2D = GradientTexture2D.new()
 	texture.gradient = shade
@@ -100,6 +181,7 @@ func _grade() -> void:
 	under.layer = 0
 	add_child(under)
 	under.add_child(edges)
+	_shade_rect = edges
 	var code := Shader.new()
 	code.code = """shader_type canvas_item;
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap;
@@ -140,6 +222,7 @@ func _build_world() -> void:
 	view.fov = Settings.num("hip_fov")
 	body.add_child(view)
 	view.camera.current = true
+	view.camera.cull_mask &= ~ScopeController.THERMAL_LAYER
 	var fill: = DirectionalLight3D.new()
 	fill.light_cull_mask = 2
 	fill.light_energy = 0.55
@@ -176,17 +259,6 @@ func _build_world() -> void:
 func _steady_scope() -> void:
 	if not scope.is_magnified() or scope.material == null:
 		return
-	if _scope_shader == null:
-		_scope_shader = Shader.new()
-		var code: String = scope.SCOPE_SHADER.code
-		code = code.replace("uniform float aligned", "uniform vec2 shift = vec2(0.0);\nuniform float aligned")
-		code = code.replace("vec2 a = p * tan_true;", "vec2 a = p * tan_true - shift;")
-		# a kick only shades the very rim of the glass, it never blacks out the picture
-		code = code.replace("float radius = 1.22 - relief * 15.0;", "float radius = 1.34 - relief * 3.0;")
-		code = code.replace("length(p - offset * 1.5)", "length(p - clamp(offset, vec2(-0.6), vec2(0.6)) * 0.4)")
-		_scope_shader.code = code
-	if scope.material.shader != _scope_shader:
-		scope.material.shader = _scope_shader
 	var look: Basis = anim.view_basis()
 	scope.camera.global_basis = look
 	var d: Vector3 = look.inverse() * -anim.sight_basis().z
@@ -248,6 +320,20 @@ func _build_interface() -> void:
 	touch.process_mode = Node.PROCESS_MODE_ALWAYS
 	touch.hud = hud
 	add_child(touch)
+	if Settings.pc:
+		keys = PcInput.new()
+		keys.process_mode = Node.PROCESS_MODE_ALWAYS
+		keys.touch = touch
+		keys.menu = menu
+		keys.body = body
+		add_child(keys)
+		keys.menu_pressed.connect(func():
+			if hud.editing:
+				finish_edit_hud()
+			elif menu.visible:
+				resume()
+			else:
+				open_menu())
 
 
 func _connect_signals() -> void:
@@ -284,7 +370,7 @@ func _equip() -> void:
 	var rig: = GunModels.build(stats, loadout, lib)
 	anim.equip(rig)
 	effects.attach(rig)
-	zero_distance = 100.0 if rig.optic in [WeaponData.PRISM, WeaponData.VARIABLE] else 50.0
+	zero_distance = 100.0 if WeaponData.SCOPES.has(rig.optic) else 50.0
 	_update_zero()
 	scope.equip(rig, stats, zero_distance)
 	weapon.equip(stats)
@@ -310,16 +396,26 @@ func _process(delta: float) -> void:
 	view.free_held = touch.is_held("look")
 	_look(delta)
 	_move(delta, trigger)
-	var busy: = weapon.action != Weapon.Action.READY
+	var busy: = weapon.action != Weapon.Action.READY or body.shifting()
 	var walled: = _obstruction > WALL_BLOCK
 	ads.update(delta, stats["ads_time"], not busy and not body.sprinting and not walled)
 	if walled and (_trigger_queued or (trigger and _quiet > 0.6)):
 		hud.say("Too close to the wall", 0.8)
 	if body.holding_breath and ads.amount < 0.5:
 		body.holding_breath = false
-	weapon.update(delta, trigger, _trigger_queued, body.sprinting or walled)
+	if Settings.flag("auto_breath") and ads.wanted and ads.amount > 0.9 and not body.holding_breath and not _dead:
+		# take a breath and hold it; after running out, wait for most of it to come back
+		if body.breath > (0.85 if _auto_held else 0.25):
+			body.holding_breath = true
+			_auto_held = true
+	elif not ads.wanted:
+		_auto_held = false
+	weapon.update(delta, trigger, _trigger_queued, body.sprinting or walled or body.shifting())
+	var pointing: = _point_on and not ads.wanted and not body.sprinting and not _dead
+	anim.point_amount = move_toward(anim.point_amount, 1.0 if pointing else 0.0, delta / 0.24)
+	view.shake_scale = Settings.num("camera_recoil") / (maxf(1.0, scope.magnification()) if ads.eased() > 0.5 else 1.0)
 	_trigger_queued = false
-	view.update(delta, body, Settings.num("head_bob"), ads.fov(Settings.num("hip_fov"), anim.rig.optic))
+	view.update(delta, body, Settings.num("head_bob"), ads.fov(Settings.num("hip_fov"), anim.rig.optic) - 4.0 * anim.point_amount * (1.0 - ads.eased()))
 	_pose_rifle(delta, trigger)
 	anim.zoom = scope.magnification()
 	scope.update(anim, view.camera, ads.eased())
@@ -329,6 +425,7 @@ func _process(delta: float) -> void:
 	_smoke.global_position = anim.point(anim.rig.muzzle)
 	_smoke.emitting = _burst >= 5 and _quiet < 1.0
 	_smoke.gravity = Vector3(0.0, 1.5 if _quiet > 0.15 else 0.2, 0.0)
+	_lights(delta)
 	var camera_position: = view.camera.global_position
 	var laser_on: bool = anim.rig.has_laser and weapon.action != Weapon.Action.DRAW
 	effects.set_laser(laser_on, anim.point(anim.rig.laser_origin), - anim.sight_basis().z, camera_position)
@@ -341,7 +438,7 @@ func _process(delta: float) -> void:
 	_heat = move_toward(_heat, 0.0, delta * 0.3)
 	var haze: = _heat * (1.0 - ads.eased())
 	_haze.set_shader_parameter("heat", haze)
-	_haze_rect.visible = haze > 0.02
+	_haze_rect.visible = haze > 0.02 and perf.fancy
 	_update_hud(delta, trigger)
 	if _warm_frames > 0:
 		_warm_frames -= 1
@@ -362,6 +459,9 @@ func _look(delta: float) -> void:
 	var rate: = LOOK_RATE * Settings.num("look_sens") * aim_scale
 	var swipe: = touch.take_look()
 	view.add_look(- swipe.x * rate, - swipe.y * rate)
+	var mouse: = touch.take_mouse() * 0.0022 * Settings.num("mouse_sens") * aim_scale
+	if mouse != Vector2.ZERO:
+		view.add_look(- mouse.x, - mouse.y)
 	var turned: = gyro_turn(Input.get_gyroscope(), Input.get_gravity(), Input.get_accelerometer(), delta)
 	if turned != Vector2.ZERO:
 		view.add_look(turned.x * aim_scale, turned.y * aim_scale)
@@ -387,8 +487,23 @@ func gyro_turn(rate: Vector3, gravity: Vector3, accelerometer: Vector3, delta: f
 
 func _move(delta: float, trigger: bool) -> void:
 	body.max_lean_offset = _lean_room()
-	var sprint: = touch.sprint and not trigger and not ads.wanted and not _dead
-	body.simulate(delta, Vector2.ZERO if _dead else touch.move, sprint, ads.amount, view.yaw, stats["weight"])
+	var move: = touch.move
+	var run: = touch.sprint
+	if _autorun:
+		# pulling back, aiming or shooting takes over again
+		if move.y < -0.35 or ads.wanted or trigger or _dead or body.stance == PlayerBody.Stance.PRONE:
+			_autorun = false
+		else:
+			move = Vector2(move.x, 1.0)
+			run = true
+	var sprint: = run and not trigger and not ads.wanted and not _dead
+	if sprint and move.y > 0.3 and Settings.flag("sprint_cancels") and not _dead:
+		if body.lean != 0.0:
+			body.set_lean(0.0)
+		if body.stance == PlayerBody.Stance.CROUCH:
+			body.set_stance(PlayerBody.Stance.STAND)
+		body.free_height = 0.0
+	body.simulate(delta, Vector2.ZERO if _dead else move, sprint, ads.amount, view.yaw, stats["weight"])
 	_obstruction = _wall_ahead()
 
 
@@ -431,26 +546,35 @@ func _lean_room() -> float:
 func _on_shot(shot_number: int, tracer: bool) -> void:
 	var strength: = Settings.num("recoil_strength")
 	var stance: float = CLIMB_BY_STANCE[body.stance]
-	var hip: = lerpf(1.12, 1.0, ads.eased())
+	var hip: = lerpf(1.12, 1.0, maxf(ads.eased(), anim.point_amount * 0.75))
 	var tired: = 1.0 + (1.0 - body.arm_stamina) * 0.35
 
 	var opening: float = RecoilMotion.climb_at(stats["name"], shot_number)
-	var climb: = deg_to_rad(stats["climb"]) * opening * stance * hip * tired * strength * _rng.randf_range(0.97, 1.03)
+	var climb: = deg_to_rad(stats["climb"]) * 1.06 * opening * stance * hip * tired * strength * _rng.randf_range(0.8, 1.2)
 	var step: float = RecoilMotion.path(stats["name"], shot_number + 1) - RecoilMotion.path(stats["name"], shot_number)
 	var wander: float = step * stats["side"] / 0.19 + stats["drift"] * 0.15
-	var side: = deg_to_rad(wander) * stance * hip * tired * strength
+	# and it never climbs quite straight
+	var side: = deg_to_rad(wander + _rng.randfn(0.0, 0.16)) * stance * hip * tired * strength
 	var shake: float = Settings.num("camera_recoil") * strength * stats["flip"] / 1.3 * CAMERA_SHAKE
 	var roll: = _rng.randf_range(0.7, 1.5) * (1.0 if _rng.randf() < 0.5 else -1.0)
 	var punch: = Vector3(_rng.randf_range(1.2, 1.55), _rng.randf_range(-0.25, 0.25), roll * 0.4) * shake
-	var calm: float = 1.0 / sqrt(scope.magnification()) if ads.eased() > 0.5 else 1.0
+	var calm: float = 1.0 / sqrt(clampf(scope.magnification(), 1.0, 6.0)) if ads.eased() > 0.5 else 1.0
 	climb *= calm
 	side *= calm
 	punch *= calm * calm
+	# after the first three rounds the head stops jolting at every shot
+	if shot_number >= 3:
+		punch *= 0.5 if scope.is_magnified() and ads.eased() > 0.5 else 0.8
 	view.add_recoil(climb, side, RECOVERY_SHARE, punch, weapon.shot_interval())
+	view.shot_punch(0.25 if stats["suppressed"] else 0.6 * calm)
 
 	var rig: = anim.rig
 	var basis: = anim.sight_basis()
 	var direction: = basis * Vector3(0.0, sin(zero_angle), - cos(zero_angle))
+	# firing from the hip scatters; pointing the rifle tightens it; the sights remove it
+	var scatter: = deg_to_rad(lerpf(0.65, 0.18, anim.point_amount)) * (1.0 - ads.eased())
+	if scatter > 0.0001:
+		direction = (direction + (basis.x * _rng.randfn() + basis.y * _rng.randfn()) * scatter * 0.6).normalized()
 	projectiles.fire(view.camera.global_position, anim.point(rig.muzzle), direction, stats, tracer,
 			Settings.num("speed_scale"), Settings.flag("show_paths"))
 	anim.fire_kick(stats, strength * Settings.num("weapon_kick") * lerpf(1.0, 0.85, 1.0 - stance), ads.eased(), weapon.shot_interval())
@@ -467,9 +591,26 @@ func _on_shot(shot_number: int, tracer: bool) -> void:
 	if _burst > 5:
 		_heat = minf(1.0, _heat + 0.14)
 	effects.heat = minf(1.0, effects.heat + 0.05)
-	var throw: = basis * Vector3(_rng.randf_range(2.8, 3.8), _rng.randf_range(1.2, 2.1), _rng.randf_range(0.3, 0.9))
+	var throw: = basis * Vector3(_rng.randf_range(2.2, 4.4), _rng.randf_range(0.9, 2.5), _rng.randf_range(0.1, 1.3))
 	effects.eject_casing(anim.point(rig.port), throw + body.velocity, basis)
+	# three layers: the report, the working parts, and the sound rolling back
 	audio.play("shot_%s%s" % [stats["sound"], "_s" if suppressed else ""], -3.0)
+	audio.play("action", -9.0 if suppressed else -15.0)
+	var indoors: = _arena != null and absf(body.position.x) < 8.0 and absf(body.position.z) < 8.0
+	audio.play("tail", (-22.0 if suppressed else -10.0) + (5.0 if indoors else 0.0))
+	_blast(anim.point(rig.muzzle), basis, suppressed)
+
+
+# the blast kicks dust off the ground or a wall close to the muzzle
+func _blast(muzzle: Vector3, aim: Basis, suppressed: bool) -> void:
+	if suppressed or not perf.fancy or _rng.randf() > 0.5:
+		return
+	for way: Vector3 in [Vector3.DOWN, - aim.z, aim.x, - aim.x]:
+		var ray: = PhysicsRayQueryParameters3D.create(muzzle, muzzle + way * (0.75 if way == Vector3.DOWN else 0.6), 1)
+		var hit: = body.get_world_3d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty():
+			effects.puff(hit["position"], hit["normal"])
+			return
 
 
 func _on_dry_fire() -> void:
@@ -514,7 +655,14 @@ func _on_pressed(id: String) -> void:
 				_trigger_queued = _fire_latched
 			else:
 				_trigger_queued = true
+		"point":
+			_point_on = not _point_on if Settings.flag("point_toggle") else true
+		"autorun":
+			_autorun = not _autorun
+			if _autorun and body.stance != PlayerBody.Stance.STAND:
+				body.set_stance(PlayerBody.Stance.STAND)
 		"ads":
+			_point_on = false
 			ads.wanted = not ads.wanted if Settings.flag("ads_toggle") else true
 			if ads.wanted:
 				weapon.cancel_inspect()
@@ -532,19 +680,26 @@ func _on_pressed(id: String) -> void:
 		"crouch":
 			body.set_stance(PlayerBody.Stance.STAND if body.stance == PlayerBody.Stance.CROUCH else PlayerBody.Stance.CROUCH)
 		"prone":
-			body.set_stance(PlayerBody.Stance.STAND if body.stance == PlayerBody.Stance.PRONE else PlayerBody.Stance.PRONE)
+			if body.sprinting and body.dive(view.yaw):
+				_autorun = false
+				audio.play("cloth", -2.0)
+			else:
+				body.set_stance(PlayerBody.Stance.STAND if body.stance == PlayerBody.Stance.PRONE else PlayerBody.Stance.PRONE)
 		"lean_l", "lean_r":
 			_press_lean(-1.0 if id == "lean_l" else 1.0)
 		"breath":
 			if Settings.flag("breath_toggle") and body.holding_breath:
 				body.holding_breath = false
-				audio.play("breath_out", -9.0)
+				audio.play("breath_out", -20.0)
 			elif ads.amount > 0.5 and body.breath > 0.2:
 				body.holding_breath = true
-				audio.play("breath_in", -9.0)
+				audio.play("breath_in", -20.0)
 		"zoom":
 			scope.toggle_zoom()
 			audio.play("selector")
+		"light":
+			_light_on = not _light_on
+			audio.play("selector", -8.0)
 		"reset":
 			reset_range()
 		"menu":
@@ -554,6 +709,10 @@ func _on_pressed(id: String) -> void:
 func _on_released(id: String) -> void:
 	if id == "ads" and not Settings.flag("ads_toggle"):
 		ads.wanted = false
+	elif id == "point" and not Settings.flag("point_toggle"):
+		_point_on = false
+	elif id == "free_lean" and not Settings.flag("peek_keep"):
+		body.set_lean(0.0)
 	elif id == "lean_l" or id == "lean_r":
 		if not Settings.flag("lean_toggle"):
 			body.set_lean(0.0)
@@ -561,7 +720,7 @@ func _on_released(id: String) -> void:
 			body.set_lean(0.0)
 	elif id == "breath" and body.holding_breath and not Settings.flag("breath_toggle"):
 		body.holding_breath = false
-		audio.play("breath_out", -9.0)
+		audio.play("breath_out", -20.0)
 
 
 # A tap leans all the way. Holding the button and sliding sideways picks how far.
@@ -646,8 +805,11 @@ func _on_setting(key: String) -> void:
 	match key:
 		"loadout":
 			_equip()
+		"fullscreen":
+			if Settings.pc:
+				_apply_window()
 		"quality", "fps_cap", "auto_scale":
-			perf.apply(get_viewport(), world, scope)
+			_apply_quality()
 		"volume":
 			audio.set_volume(Settings.num("volume"))
 		"speed_scale", "gravity_scale":
@@ -675,7 +837,7 @@ func _breathing_sounds(delta: float) -> void:
 	if _breathing_timer <= 0.0:
 		_breathing_timer = lerpf(1.6, 0.9, body.exertion)
 		_breathed_in = not _breathed_in
-		audio.play("breath_in" if _breathed_in else "breath_out", lerpf(-20.0, -9.0, body.exertion))
+		audio.play("breath_in" if _breathed_in else "breath_out", lerpf(-33.0, -22.0, body.exertion))
 
 
 func _update_hud(delta: float, trigger: bool) -> void:
@@ -698,7 +860,11 @@ func _update_hud(delta: float, trigger: bool) -> void:
 			"breath": body.breath,
 			"reload": weapon.progress() if weapon.action == Weapon.Action.RELOAD else -1.0,
 			"optic": anim.rig.optic,
-			"zoom": "%dx" % roundi(scope.magnification()),
+			"zoomable": scope.has_zoom_steps(),
+			"zoom": String.num(scope.magnification(), 2) + "x",
+			"point": _point_on,
+			"autorun": _autorun,
+			"light": _light_on,
 			"sprinting": body.sprinting,
 			"firing": trigger,
 			}
@@ -733,8 +899,11 @@ class SteadyBody extends PlayerBody:
 # the owner's team deathmatch map, built above the range; open spots at both team ends
 const TDM_MAP := preload("res://art/tdm_map/map.gltf")
 const MAP_HEIGHT := 40.0
-const SPAWNS := [Vector3(9, 40.1, 37), Vector3(-9, 40.1, -37), Vector3(18, 40.1, 35), Vector3(-18, 40.1, -35),
-		Vector3(-9, 40.1, 30), Vector3(9, 40.1, -30), Vector3(18, 40.1, 30), Vector3(-18, 40.1, -30)]
+const MIDDLE_PIECES := ["TDM_Ma", "TDM_Ma_1", "TDM_Map_14", "TDM_Map_15", "TDM_Map_16", "TDM_Map_17"]
+const SPAWNS := Net.SPAWNS
+const ARENA_LOW := Vector3(-31.6, MAP_HEIGHT, -39.6)
+const ARENA_HIGH := Vector3(31.6, MAP_HEIGHT, 39.6)
+const TEAM_NAMES := ["Green", "Tan", "Grey", "Black"]
 var net: Net
 var blood: BloodEffects
 var _online := false
@@ -744,6 +913,8 @@ var _net_label: Label
 var _hp := 100
 var _dead := false
 var _kills := 0
+var _slot := 0
+var _shield := false
 var _send := 0.0
 var _score_label: Label
 var _hurt_flash: ColorRect
@@ -766,6 +937,8 @@ func _build_combat() -> void:
 	_add_dummy(Vector3(-4.0, 0.0, -9.0), 0.0, 0)
 	_add_dummy(Vector3(5.0, 0.0, -18.0), 6.0, 0)
 	_add_dummy(Vector3(3.0, 0.0, -12.0), 0.0, 1)
+	_add_dummy(Vector3(-7.0, 0.0, -11.0), 0.0, 0)
+	_dummies[-1]["light"] = true
 
 
 # Range soldiers to shoot at: they stand, crouch or walk a line, and get back up.
@@ -800,6 +973,7 @@ func _drive_dummies(delta: float) -> void:
 				at.x += (u - 0.5) * 2.0 * d["patrol"]
 				yaw = PI / 2.0 if back else -PI / 2.0
 		man.drive(delta, at, yaw, 0.0, d["stance"], 0.0)
+		man.set_light(d.get("light", false))
 
 
 func _clear_range() -> void:
@@ -810,11 +984,15 @@ func _clear_range() -> void:
 
 
 func _on_soldier_hit(man: Soldier, zone: String, point: Vector3, direction: Vector3, damage: float) -> void:
-	var lethal := zone == "head"
+	var lethal := zone == "head" or zone == "neck"
+	for id in _men:
+		if _men[id]["node"] == man and _men[id]["shield"]:
+			hud.say("Spawn protected", 0.8)
+			return
 	blood.hit(point, direction, lethal)
 	if Settings.flag("blood"):
 		man.wound(point, direction)
-	man.flinch()
+	man.flinch(point, direction)
 	audio.impact("flesh", point)
 	if Settings.flag("hit_markers"):
 		audio.play("hit_marker", -6.0)
@@ -856,6 +1034,7 @@ func _build_net() -> void:
 	net.damaged.connect(_on_damaged)
 	net.killed.connect(_on_killed)
 	net.respawned.connect(_on_respawned)
+	net.shielded.connect(_on_shield)
 	net.board.connect(_on_board)
 	net.match_over.connect(_on_over)
 
@@ -980,29 +1159,46 @@ func _my_info() -> Dictionary:
 	return {"loadout": WeaponData.clean(Settings.loadout)}
 
 
-func _on_joined(players: Dictionary, room: String) -> void:
+func _on_joined(players: Dictionary, room: String, slot: int, spot: int) -> void:
 	if _arena != null and is_instance_valid(_arena):
 		_arena.queue_free()
 	_online = true
 	_hp = 100
 	_dead = false
 	_kills = 0
+	_slot = slot
+	_shield = true
 	_arena = Node3D.new()
 	add_child(_arena)
 	_build_arena()
 	blood.clear()
 	for id in players:
 		_add_man(id, players[id])
-	_respawn()
+	_respawn(spot)
 	if not net.serving:
 		_net_label.text = "In room " + (net.room_code if net.room_code != "" else room)
 	resume()
 
 
+func _set_bounds(arena: bool) -> void:
+	menu.set_place(arena)
+	body.bounds_low = ARENA_LOW if arena else Vector3(-28, 0, -300)
+	body.bounds_high = ARENA_HIGH if arena else Vector3(28, 0, 12)
+
+
 func _build_arena() -> void:
+	_set_bounds(true)
 	var map: Node3D = TDM_MAP.instantiate()
 	map.position.y = MAP_HEIGHT
+	# the old building in the middle (and its stairs) makes way for the mosque
+	for piece in MIDDLE_PIECES:
+		var old := map.find_child(piece, true, false)
+		if old:
+			old.free()
 	_arena.add_child(map)
+	var mosque := Mosque.create(lib)
+	mosque.position.y = MAP_HEIGHT
+	_arena.add_child(mosque)
 	for part: MeshInstance3D in map.find_children("*", "MeshInstance3D", true, false):
 		part.create_trimesh_collision()
 		for solid in part.find_children("*", "StaticBody3D", true, false):
@@ -1017,6 +1213,7 @@ func _switch_map() -> void:
 	if _arena != null and is_instance_valid(_arena) and not _arena.is_queued_for_deletion():
 		_arena.queue_free()
 		_arena = null
+		_set_bounds(false)
 		body.position = SPAWN
 		view.yaw = 0.0
 	else:
@@ -1030,10 +1227,10 @@ func _switch_map() -> void:
 	resume()
 
 
-func _respawn() -> void:
+func _respawn(spot: int) -> void:
 	_hp = 100
 	_dead = false
-	body.position = SPAWNS[randi() % SPAWNS.size()]
+	body.position = SPAWNS[spot]
 	body.set_stance(PlayerBody.Stance.STAND)
 	body.velocity = Vector3.ZERO
 	body.set_lean(0.0)
@@ -1049,6 +1246,7 @@ func _leave() -> void:
 	if _online:
 		_arena.queue_free()
 		_arena = null
+		_set_bounds(false)
 		body.position = SPAWN
 		body.velocity = Vector3.ZERO
 		blood.clear()
@@ -1066,11 +1264,12 @@ func _on_net_failed(message: String) -> void:
 func _add_man(id: int, info: Dictionary) -> void:
 	_drop(id)
 	var loadout: Dictionary = info.get("loadout", {})
-	# odd and even players wear different uniforms
-	var man := Soldier.create(lib, id % 2, loadout)
+	# every player wears their own colour
+	var slot := int(info.get("slot", 0))
+	var man := Soldier.create(lib, slot, loadout)
 	add_child(man)
 	man.visible = false  # until we know where they are
-	_men[id] = {"node": man, "at": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0, "stance": 0, "lean": 0.0, "seen": false}
+	_men[id] = {"node": man, "at": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0, "stance": 0, "lean": 0.0, "seen": false, "slot": slot, "shield": false}
 
 
 func _drop(id: int) -> void:
@@ -1079,10 +1278,11 @@ func _drop(id: int) -> void:
 		_men.erase(id)
 
 
-func _on_moved(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float) -> void:
+func _on_moved(id: int, at: Vector3, yaw: float, pitch: float, stance: int, lean: float, light: bool) -> void:
 	if not _men.has(id):
 		return
 	var m: Dictionary = _men[id]
+	m["node"].set_light(light)
 	if not m["seen"]:
 		m["seen"] = true
 		m["node"].position = at
@@ -1112,7 +1312,7 @@ func _on_damaged(target: int, attacker: int, zone: String, point: Vector3, direc
 		blood.hit(point, direction, zone == "head")
 		if Settings.flag("blood"):
 			_men[target]["node"].wound(point, direction)
-		_men[target]["node"].flinch()
+		_men[target]["node"].flinch(point, direction)
 
 
 func _on_killed(victim: int, killer: int, zone: String) -> void:
@@ -1135,11 +1335,23 @@ func _on_killed(victim: int, killer: int, zone: String) -> void:
 		audio.play("kill", -6.0)
 
 
-func _on_respawned(id: int) -> void:
+func _on_respawned(id: int, spot: int) -> void:
 	if id == multiplayer.get_unique_id():
-		_respawn()
+		_respawn(spot)
 	elif _men.has(id):
-		_men[id]["node"].revive()
+		var m: Dictionary = _men[id]
+		m["node"].revive()
+		m["seen"] = false
+		m["node"].visible = false
+
+
+func _on_shield(id: int, on: bool) -> void:
+	if id == multiplayer.get_unique_id():
+		_shield = on
+		if on:
+			hud.say("Spawn protection", 2.0)
+	elif _men.has(id):
+		_men[id]["shield"] = on
 
 
 func _net_tick(delta: float) -> void:
@@ -1158,7 +1370,7 @@ func _net_tick(delta: float) -> void:
 	_send += delta
 	if _send >= 0.05 and not _dead:
 		_send = 0.0
-		net.s_state.rpc_id(1, body.position, view.aim_angles().y, view.aim_angles().x, body.stance, body.lean_amount)
+		net.s_state.rpc_id(1, body.position, view.aim_angles().y, view.aim_angles().x, body.stance, body.lean_amount, _light_on)
 
 
 func _shoot_players() -> void:
@@ -1168,18 +1380,15 @@ func _shoot_players() -> void:
 func _on_board(scores: Dictionary, left: int, limit: int, _one_shot: bool) -> void:
 	var me := multiplayer.get_unique_id()
 	_kills = int(scores.get(me, 0))
-	var best := 0
-	for id in scores:
-		if id != me:
-			best = maxi(best, int(scores[id]))
+	var others := ""
+	for id in _men:
+		others += "   %s %d" % [TEAM_NAMES[_men[id]["slot"] % 4], int(scores.get(id, 0))]
 	var share := "Code %s   " % net.room_code if net.room_code != "" else ""
-	_score_label.text = share + "%d:%02d   You %d   Best enemy %d   First to %d   Players %d" % [left / 60, left % 60, _kills, best, limit, _men.size() + 1]
+	_score_label.text = share + "%d:%02d   You (%s) %d%s   First to %d" % [left / 60, left % 60,
+			TEAM_NAMES[_slot % 4], _kills, others, limit] + ("   PROTECTED" if _shield else "")
 
 
 func _on_over(top: int) -> void:
 	var word: String = "You win!" if top > 0 and _kills == top else "Match over"
 	hud.say("%s Top score: %d. New round." % [word, top], 6.0)
 	_kills = 0
-	_respawn()
-	for id in _men:
-		_men[id]["node"].revive()

@@ -33,9 +33,23 @@ var _lens: MeshInstance3D
 var _kick := Vector3.ZERO
 var zoom: float = 1.0
 # how the rifle is held at the hip so that a see-through magazine is on screen
-const SHOW_POS := Vector3(-0.028, 0.078, -0.062)
-const SHOW_ROT := Vector3(0.095, 0.23, 0.52)
+const SHOW_POS := Vector3(-0.006, 0.022, -0.018)
+const SHOW_ROT := Vector3(0.015, 0.04, 0.2)
 var _show := 0.0
+# point aim: rifle up under the eye, looking over the sight
+const POINT := Vector3(0.05, -0.098, -0.255)
+const POINT_ROTATION := Vector3(0.004, 0.028, 0.06)
+var point_amount := 0.0
+# where the eye is in a scope's eye box, and how far it is pushed from the right distance
+var eye_shift := Vector2.ZERO
+var eye_squeeze := 0.0
+var _calm := 0.0
+var _slow_angle := Vector3.ZERO
+var _slow_offset := Vector3.ZERO
+var _slow_kick := Vector3.ZERO
+var _was_velocity := Vector3.ZERO
+var _inertia := Vector3.ZERO
+var _inertia_speed := Vector3.ZERO
 var _view_local := Basis.IDENTITY
 
 
@@ -72,15 +86,21 @@ func update(delta: float, weapon: Weapon, body: PlayerBody, aiming: float, turn_
 	var sprint: = smoothstep(0.0, 1.0, _sprint)
 
 
-	var back_off: float = 0.02 if rig.optic not in [WeaponData.PRISM, WeaponData.VARIABLE] else 0.0
+	var scoped: bool = WeaponData.SCOPES.has(rig.optic)
+	var back_off: float = 0.0 if scoped else 0.02
 	var ads_position: = Vector3(0.0, - rig.axis_y, - rig.eye_z - back_off)
 	_angled = (HIP_ROTATION.y - AIM_YAW) * (1.0 - aim) * (1.0 - sprint)
-	var pos: = HIP.lerp(ads_position, aim).lerp(SPRINT, sprint)
-	var rot: = HIP_ROTATION.lerp(Vector3.ZERO, aim).lerp(SPRINT_ROTATION, sprint)
+	var pointed: = smoothstep(0.0, 1.0, point_amount)
+	var ready_pos: = HIP.lerp(POINT, pointed)
+	var ready_rot: = HIP_ROTATION.lerp(POINT_ROTATION, pointed)
+	_angled = (ready_rot.y - AIM_YAW) * (1.0 - aim) * (1.0 - sprint)
+	var pos: = ready_pos.lerp(ads_position, aim).lerp(SPRINT, sprint)
+	var rot: = ready_rot.lerp(Vector3.ZERO, aim).lerp(SPRINT_ROTATION, sprint)
 
 
 	var ergo: float = stats["ergonomics"]
-	var trail: = 0.045 * (1.35 - ergo / 100.0) * lerpf(1.0, 0.7, aim) * sway_scale
+	# a heavy rifle has more to get moving and more to stop
+	var trail: float = 0.045 * (1.35 - ergo / 100.0) * lerpf(1.0, 0.7, aim) * sway_scale * (0.75 + stats["weight"] / 14.0)
 	var goal: = Vector2(clampf(- turn_rate.y * trail, -0.07, 0.07), clampf(- turn_rate.x * trail, -0.09, 0.09))
 	var omega: = 8.0 + ergo * 0.09
 	var step: = minf(delta, 1.0 / 30.0)
@@ -101,6 +121,25 @@ func update(delta: float, weapon: Weapon, body: PlayerBody, aiming: float, turn_
 	rot += Vector3(0.0, 0.0, sin(cycle) * 0.022 * walk - side_speed * 0.014 * lerpf(1.0, 0.3, aim))
 	pos.y += sin(body.breath_phase - 0.6) * 0.0022 * (1.0 - aim) + body.land_dip * 0.35
 	rot.z += -0.05 * body.lean_amount * (1.0 - aim)
+
+	# inertia: starting and stopping throws the rifle against the way the body goes
+	var push: = (body.velocity - _was_velocity) / maxf(delta, 0.001)
+	_was_velocity = body.velocity
+	var local: = Basis(Vector3.UP, yaw).inverse() * push.limit_length(40.0)
+	var want: = (-local * 0.0011).limit_length(0.022) * bob_scale
+	var step_i: = minf(delta, 1.0 / 30.0)
+	_inertia_speed += ((want - _inertia) * 150.0 - _inertia_speed * 17.0) * step_i
+	_inertia += _inertia_speed * step_i
+	pos += _inertia * lerpf(1.0, 0.22, aim)
+	rot += Vector3(-_inertia.z * 1.2, -_inertia.x * 1.4, -_inertia.x * 2.6) * lerpf(1.0, 0.15, aim)
+
+	# going down or getting up: the rifle dips and rolls as the body folds
+	var bump: = body.shift
+	pos += Vector3(-0.012, -0.045, 0.028) * bump * lerpf(1.0, 0.35, aim)
+	rot += Vector3(-0.16, 0.1, 0.2) * bump * lerpf(1.0, 0.25, aim)
+	# diving: rifle thrust out in front, clear of the ground
+	pos += Vector3(-0.03, -0.055, -0.03) * body.dive_amount
+	rot += Vector3(0.12, 0.2, 0.42) * body.dive_amount
 
 
 	# near a wall: first the rifle pulls back into the shoulder, then it tips up out of the way
@@ -123,20 +162,47 @@ func update(delta: float, weapon: Weapon, body: PlayerBody, aiming: float, turn_
 	_kick = _kick.lerp(recoil.angle * Vector3(1.0, 1.0, 0.3), 1.0 - exp(-45.0 * delta))
 	# iron sights have no dot to move, so the whole rifle has to show where it points
 	var share: Vector3 = Vector3.ONE * DOT_GAIN if rig.optic == WeaponData.IRONS else GUN_SHARE
-	var turn: = Vector3(_lag.x + sway.x, _lag.y + sway.y, 0.0) + recoil.angle * share
-	var scoped: bool = rig.optic in [WeaponData.PRISM, WeaponData.VARIABLE]
-	var steady := Vector3(_lag.x + sway.x, _lag.y + sway.y, 0.0) * (lerpf(1.0, 0.35, aim) if scoped else 1.0)
+	# through a magnified sight the per-shot shake is smoothed out, so the reticle swims
+	# with the recoil instead of vibrating at every round
+	var slow: = 1.0 - exp(-11.0 * delta)
+	_slow_angle = _slow_angle.lerp(recoil.angle, slow)
+	_slow_offset = _slow_offset.lerp(recoil.offset, slow)
+	_slow_kick = _slow_kick.lerp(_kick, 1.0 - exp(- lerpf(13.0, 8.0, _calm) * delta))
+	var glass: = aim if scoped else 0.0
+	# the first three rounds move the sight with the kick, after that it stays calm
+	_calm = move_toward(_calm, 1.0 if recoil.burst() >= 3 and recoil.hold() > 0.3 else 0.0, delta * 9.0)
+	var moves: = lerpf(1.0, 0.55, _calm)
+	var shown_angle: = (recoil.angle * share).lerp(_slow_angle * share * 0.7 * moves, glass)
+	var shown_offset: = recoil.offset.lerp(_slow_offset * 0.8 * moves, glass)
+	var aim_kick: = _kick.lerp(_slow_kick, glass)
+	# held automatic fire settles the rifle lower and back into the shoulder: at the sight
+	# the dot then rides high in the glass and comes back as the gun is caught
+	pos += Vector3(0.0, -0.0062, 0.005) * recoil.hold() * aim
+	base = Transform3D(Basis.from_euler(rot), pos)
+	var turn: = Vector3(_lag.x + sway.x, _lag.y + sway.y, 0.0) + shown_angle
+	var steady := Vector3(_lag.x + sway.x, _lag.y + sway.y, 0.0) * (lerpf(1.0, 0.35 / maxf(1.0, sqrt(zoom / 6.0)), aim) if scoped else 1.0)
 	var gain: float = 0.8 / zoom if scoped else DOT_GAIN
 	_view_local = base.basis * Basis.from_euler(steady)
-	_aim_local = base.basis * Basis.from_euler(steady + _kick * gain)
+	_aim_local = base.basis * Basis.from_euler(steady + aim_kick * gain)
+	# the eye box: sway, turning and recoil move the eye off the scope's axis. The more
+	# the sight magnifies the less room the eye has; at 1x there is no shadow at all
+	var tight: = clampf((zoom - 1.0) / 3.5, 0.0, 1.0) if scoped and rig.optic != WeaponData.THERMAL else 0.0
+	# (the rifle's lag is left out here: it leans the other way and used to cancel the turn out)
+	var off: = Vector2(- sway.y, sway.x) * 8.0 + Vector2(-turn_rate.x, turn_rate.y) * 0.5
+	off.x += side_speed * 0.15 # stepping sideways carries the head off the axis
+	off += Vector2(-(recoil.angle.y - _slow_angle.y), -(recoil.angle.x - _slow_angle.x)) * 22.0 * moves
+	off += Vector2(sin(_time * 1.3), sin(_time * 1.9 + 2.0)) * 0.018 * (1.0 + body.exertion * 4.0)
+	off += Vector2(-_inertia.x, _inertia.y) * 24.0
+	eye_shift = eye_shift.lerp(off.limit_length(0.62) * tight, 1.0 - exp(-11.0 * delta))
+	eye_squeeze = lerpf(eye_squeeze, clampf(recoil.offset.z * 4.5 * moves + body.exertion * 0.02, 0.0, 0.14) * tight, 1.0 - exp(-10.0 * delta))
 	var recoil_basis: = Basis.from_euler(turn)
 	var about_shoulder: = Transform3D(recoil_basis, SHOULDER - recoil_basis * SHOULDER)
 	# only the drawn rifle is canted; shots and sights use `base`, so aim is not affected
-	var wanted: bool = rig.rounds != null and Settings.values["show_mag"] and weapon.action == Weapon.Action.READY
+	var wanted: bool = rig.rounds != null and Settings.values["mag_tilt"] and weapon.action == Weapon.Action.READY
 	_show = move_toward(_show, 1.0 if wanted else 0.0, delta * 3.5)
 	var tilted := smoothstep(0.0, 1.0, _show) * (1.0 - aim) * (1.0 - sprint) * (1.0 - tucked)
 	var drawn := Transform3D(Basis.from_euler(rot + SHOW_ROT * tilted), pos + SHOW_POS * tilted)
-	rig.transform = drawn * about_shoulder * Transform3D(Basis.IDENTITY, recoil.offset)
+	rig.transform = drawn * about_shoulder * Transform3D(Basis.IDENTITY, shown_offset)
 	_animate_parts(delta, weapon, trigger_held, pose)
 	_update_dot()
 

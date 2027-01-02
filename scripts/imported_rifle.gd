@@ -54,8 +54,9 @@ static func build(stats: Dictionary, lib: MaterialLibrary, world: bool) -> GunRi
 	rig.magazine.add_child(rig.rounds)
 	rig.handle = _part(rig, "handle", meshes["handle"], world)
 	rig.trigger = _part(rig, "trigger", meshes["trigger"], world)
-	var reflex: bool = stats["optic"] == WeaponData.REFLEX
-	for extra in [["optic", scoped and not reflex], ["muzzle", suppressed], ["grip", gripped], ["stock", stocked]]:
+	# his ACOG is the 4x prism; any other sight is clamped on the top rail instead
+	var acog: bool = stats["optic"] == WeaponData.PRISM
+	for extra in [["optic", acog], ["muzzle", suppressed], ["grip", gripped], ["stock", stocked]]:
 		if extra[1]:
 			_part(rig, extra[0], meshes[extra[0]], world, rig.body)
 
@@ -93,11 +94,11 @@ static func build(stats: Dictionary, lib: MaterialLibrary, world: bool) -> GunRi
 			GunModels._left_hand(hand, 0)
 	rig.support = GunModels._part(rig, hand, lib, "support", world)
 
-	if reflex:  # the reflex sight clamped on his top rail in place of the ACOG
+	if scoped and not acog:
 		var sight := MeshKit.new()
 		sight.wear = 0.085
-		GunModels._reflex(rig, sight, RAIL_TOP)
-		GunModels._part(rig, sight, lib, "reflex", world)
+		GunModels._head(rig, sight, RAIL_TOP)
+		GunModels._part(rig, sight, lib, "sight", world)
 	elif scoped:
 		# the ACOG: the picture sits just inside the eyepiece, in place of the removed glass
 		rig.axis_y = 0.064
@@ -130,12 +131,14 @@ static func _hand_on_tilted_grip(m: MeshKit) -> void:
 		var y := -0.052 - k * 0.0185
 		GunModels._finger(m, 0.0096, 0.0078, [Vector3(-0.022, y, -0.19), Vector3(-0.012, y, -0.219),
 				Vector3(0.012, y, -0.22), Vector3(0.019, y, -0.203)])
-	GunModels._finger(m, 0.012, 0.0085, [Vector3(-0.02, -0.044, -0.176), Vector3(-0.002, -0.038, -0.176),
-			Vector3(0.014, -0.04, -0.194)])
 	m.pop()
+	# C clamp: the thumb comes up the left of the handguard and lies over the top rail
+	m.use("glove", GunModels.GLOVE)
+	GunModels._finger(m, 0.0135, 0.0088, [Vector3(-0.03, -0.04, -0.184), Vector3(-0.031, 0.02, -0.204),
+			Vector3(-0.014, 0.0455, -0.222), Vector3(0.008, 0.046, -0.24)])
 	# the forearm keeps its natural line from the wrist down to the elbow
 	GunModels._arm(m, place * Vector3(-0.028, -0.088, -0.172), Vector3(-0.098, -0.112, -0.105),
-			Vector3(-0.215, -0.3, 0.18))
+			Vector3(-0.28, -0.22, 0.1))
 
 
 static func _part(rig: GunRig, part_name: String, mesh: Mesh, world: bool, parent: Node3D = null) -> MeshInstance3D:
